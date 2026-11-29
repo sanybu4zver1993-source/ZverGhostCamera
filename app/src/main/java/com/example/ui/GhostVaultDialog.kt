@@ -3,10 +3,7 @@ package com.example.ui
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.media.MediaPlayer
 import android.net.Uri
-import android.view.SurfaceHolder
-import android.view.SurfaceView
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -135,11 +132,16 @@ fun GhostVaultDialog(
     var decryptedRawBytes by remember { mutableStateOf<ByteArray?>(null) }
     var isDecrypting by remember { mutableStateOf(false) }
 
-    // Offline Voice Changer states for decrypted MP4 playback & saving
+    // Offline Voice Changer & Decrypt Recovery states
     var selectedVoicePreset by remember { mutableStateOf(OfflineVoiceChanger.VoicePreset.CHIPMUNK) }
     var voicePreviewFile by remember { mutableStateOf<File?>(null) }
     var isTransformingVoice by remember { mutableStateOf(false) }
     var voiceTransformProgress by remember { mutableStateOf(0f) }
+    var showVoicePanel by remember { mutableStateOf(false) }
+    var lastDecryptError by remember { mutableStateOf<Throwable?>(null) }
+    var legacyPinInput by remember { mutableStateOf("") }
+    var legacyPinProbeMessage by remember { mutableStateOf<String?>(null) }
+    var isProbingLegacyPin by remember { mutableStateOf(false) }
 
     var showWipeConfirm by remember { mutableStateOf(false) }
     var showPrivacyEditor by remember { mutableStateOf(false) }
@@ -189,6 +191,52 @@ fun GhostVaultDialog(
         decryptedVideoFile = null
         decryptedRawBytes?.let { Arrays.fill(it, 0.toByte()) }
         decryptedRawBytes = null
+        lastDecryptError = null
+        showVoicePanel = false
+        legacyPinProbeMessage = null
+    }
+
+    fun openSelectedDiskFile(file: File) {
+        val isVideoFile = GhostCryptoVault.isVideoFile(file)
+        selectedFile = file
+        isDecrypting = true
+        scope.launch {
+            try {
+                cleanupPreviewMedia()
+                if (isVideoFile) {
+                    if (GhostCryptoVault.isGcf2File(file)) {
+                        val ds = withContext(Dispatchers.IO) {
+                            GhostCryptoVault.openGcf2DataSourceAuthorized(context, file)
+                        }
+                        if (ds != null) {
+                            streamingVideoDataSource = ds
+                        } else {
+                            decryptedVideoFile = withContext(Dispatchers.IO) {
+                                GhostCryptoVault.decryptToEphemeralFileAuthorized(context, file)
+                            }
+                        }
+                    } else {
+                        decryptedVideoFile = withContext(Dispatchers.IO) {
+                            GhostCryptoVault.decryptToEphemeralFileAuthorized(context, file)
+                        }
+                    }
+                } else {
+                    val raw = withContext(Dispatchers.IO) {
+                        GhostCryptoVault.decryptToRamAuthorized(context, file)
+                    }
+                    decryptedRawBytes = raw
+                    decryptedBitmap = withContext(Dispatchers.Default) {
+                        BitmapFactory.decodeByteArray(raw, 0, raw.size)
+                    }
+                }
+                lastDecryptError = null
+            } catch (e: Exception) {
+                lastDecryptError = e
+                statusMessage = "ОШИБКА РАСШИФРОВКИ: ${e.message}"
+            } finally {
+                isDecrypting = false
+            }
+        }
     }
 
     fun refreshFiles() {
@@ -1096,73 +1144,60 @@ fun GhostVaultDialog(
                                 val origVideoFile = decryptedVideoFile
                                 val activeVideo = voicePreviewFile ?: origVideoFile
                                 val activeDataSource = streamingVideoDataSource
-                                Box(
+                                val isGcf2Stream = (voicePreviewFile == null && activeDataSource != null)
+                                val badgeLabel = when {
+                                    voicePreviewFile != null -> "🎙 ГОЛОС: ${selectedVoicePreset.badgeRu}"
+                                    isGcf2Stream -> "GCF2-ПОТОК"
+                                    else -> "MP4 (ОФФЛАЙН)"
+                                }
+
+                                VaultVideoPlayer(
+                                    dataSource = if (isGcf2Stream) activeDataSource else null,
+                                    videoFile = if (isGcf2Stream) null else activeVideo,
+                                    badgeLabel = badgeLabel,
+                                    isVoicePanelOpen = showVoicePanel,
+                                    onToggleVoicePanel = { showVoicePanel = !showVoicePanel },
+                                    onError = { msg ->
+                                        val targetFile = selectedFile
+                                        if (isGcf2Stream && targetFile != null && decryptedVideoFile == null) {
+                                            scope.launch {
+                                                try {
+                                                    val eph = withContext(Dispatchers.IO) {
+                                                        GhostCryptoVault.decryptToEphemeralFileAuthorized(context, targetFile)
+                                                    }
+                                                    try { streamingVideoDataSource?.close() } catch (_: Exception) {}
+                                                    streamingVideoDataSource = null
+                                                    decryptedVideoFile = eph
+                                                    statusMessage = "▶ Резервный плеер MP4"
+                                                } catch (fallbackErr: Exception) {
+                                                    lastDecryptError = fallbackErr
+                                                    statusMessage = "$msg (${fallbackErr.message})"
+                                                }
+                                            }
+                                        } else {
+                                            statusMessage = msg
+                                        }
+                                    },
                                     modifier = Modifier
                                         .weight(1f)
                                         .fillMaxWidth()
                                         .clip(RoundedCornerShape(8.dp))
                                         .border(1.dp, CyberBorder, RoundedCornerShape(8.dp))
-                                        .background(Color.Black),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    if (voicePreviewFile == null && activeDataSource != null) {
-                                        Gcf2StreamingVideoPlayer(
-                                            dataSource = activeDataSource,
-                                            onError = { msg ->
-                                                val targetFile = selectedFile
-                                                if (targetFile != null && decryptedVideoFile == null) {
-                                                    scope.launch {
-                                                        try {
-                                                            val eph = withContext(Dispatchers.IO) {
-                                                                GhostCryptoVault.decryptToEphemeralFileAuthorized(context, targetFile)
-                                                            }
-                                                            try { streamingVideoDataSource?.close() } catch (_: Exception) {}
-                                                            streamingVideoDataSource = null
-                                                            decryptedVideoFile = eph
-                                                            statusMessage = "▶ Резервный плеер MP4"
-                                                        } catch (fallbackErr: Exception) {
-                                                            statusMessage = "$msg (${fallbackErr.message})"
-                                                        }
-                                                    }
-                                                } else {
-                                                    statusMessage = msg
-                                                }
-                                            },
-                                            modifier = Modifier.fillMaxSize()
-                                        )
-                                    } else if (activeVideo != null) {
-                                        key(activeVideo.absolutePath) {
-                                            androidx.compose.ui.viewinterop.AndroidView(
-                                                factory = { ctx ->
-                                                    android.widget.VideoView(ctx).apply {
-                                                        val controller = android.widget.MediaController(ctx)
-                                                        controller.setAnchorView(this)
-                                                        setMediaController(controller)
-                                                        setVideoPath(activeVideo.absolutePath)
-                                                        setOnPreparedListener { mp ->
-                                                            mp.isLooping = false
-                                                            start()
-                                                        }
-                                                    }
-                                                },
-                                                modifier = Modifier.fillMaxSize()
-                                            )
-                                        }
-                                    }
-                                }
+                                )
 
-                                Spacer(modifier = Modifier.height(6.dp))
+                                if (showVoicePanel || voicePreviewFile != null || isTransformingVoice) {
+                                    Spacer(modifier = Modifier.height(6.dp))
 
-                                // Offline Voice Changer Panel inside Vault Video Player
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .background(CyberSurface)
-                                        .border(1.dp, CyberCyan.copy(alpha = 0.45f), RoundedCornerShape(8.dp))
-                                        .padding(8.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
+                                    // Offline Voice Changer Panel inside Vault Video Player
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(CyberSurface)
+                                            .border(1.dp, CyberCyan.copy(alpha = 0.45f), RoundedCornerShape(8.dp))
+                                            .padding(8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -1337,6 +1372,7 @@ fun GhostVaultDialog(
                                         }
                                     }
                                 }
+                                }
                             } else if (decryptedBitmap != null) {
                                 Box(
                                     modifier = Modifier
@@ -1356,6 +1392,20 @@ fun GhostVaultDialog(
                                 }
                             } else if (selectedFile != null) {
                                 val failedFile = selectedFile!!
+                                val failureInfo = remember(
+                                    failedFile,
+                                    lastDecryptError,
+                                    unlockedProfile,
+                                    vaultDiagReportText,
+                                    legacyPinProbeMessage
+                                ) {
+                                    GhostCryptoVault.classifyDecryptFailure(
+                                        context = context,
+                                        file = failedFile,
+                                        profile = GhostCryptoVault.activeProfile,
+                                        error = lastDecryptError
+                                    )
+                                }
                                 Column(
                                     modifier = Modifier
                                         .weight(1f)
@@ -1363,20 +1413,149 @@ fun GhostVaultDialog(
                                         .clip(RoundedCornerShape(8.dp))
                                         .background(CyberSurface)
                                         .border(1.dp, CyberRed.copy(alpha = 0.55f), RoundedCornerShape(8.dp))
-                                        .padding(16.dp),
-                                    verticalArrangement = Arrangement.Center,
+                                        .verticalScroll(rememberScrollState())
+                                        .padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
                                     horizontalAlignment = Alignment.CenterHorizontally
                                 ) {
-                                    Icon(Icons.Default.Lock, contentDescription = "Ошибка ключа", tint = CyberRed, modifier = Modifier.size(34.dp))
-                                    Spacer(modifier = Modifier.height(8.dp))
+                                    Icon(
+                                        Icons.Default.Lock,
+                                        contentDescription = "Ошибка ключа",
+                                        tint = CyberRed,
+                                        modifier = Modifier.size(30.dp)
+                                    )
                                     Text(
-                                        text = statusMessage ?: "Ошибка расшифровки (активный ключ: ${GhostCryptoVault.getActiveVaultKeySourceLabel(context)})",
+                                        text = failureInfo.verdict.titleRu,
                                         color = CyberRed,
                                         fontFamily = FontFamily.Monospace,
-                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 12.sp,
                                         textAlign = TextAlign.Center
                                     )
-                                    Spacer(modifier = Modifier.height(10.dp))
+                                    Text(
+                                        text = failureInfo.detailRu,
+                                        color = Color.White,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontSize = 10.sp,
+                                        textAlign = TextAlign.Center
+                                    )
+                                    if (failureInfo.verdict.actionHintRu.isNotEmpty()) {
+                                        Text(
+                                            text = failureInfo.verdict.actionHintRu,
+                                            color = CyberAmber,
+                                            fontFamily = FontFamily.Monospace,
+                                            fontSize = 9.5.sp,
+                                            textAlign = TextAlign.Center
+                                        )
+                                    }
+
+                                    // Inline Old PIN Recovery Probe (archives prior PBKDF2 epochs safely in RAM)
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(CyberBlack)
+                                            .border(1.dp, CyberAmber.copy(alpha = 0.45f), RoundedCornerShape(8.dp))
+                                            .padding(10.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text(
+                                            text = "🔑 ПОПРОБОВАТЬ СТАРЫЙ ПИН",
+                                            color = CyberAmber,
+                                            fontFamily = FontFamily.Monospace,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 10.sp
+                                        )
+                                        OutlinedTextField(
+                                            value = legacyPinInput,
+                                            onValueChange = { legacyPinInput = it },
+                                            label = {
+                                                Text(
+                                                    "Прежний ПИН этого контура",
+                                                    fontFamily = FontFamily.Monospace,
+                                                    fontSize = 10.sp
+                                                )
+                                            },
+                                            singleLine = true,
+                                            visualTransformation = PasswordVisualTransformation(),
+                                            colors = OutlinedTextFieldDefaults.colors(
+                                                focusedBorderColor = CyberAmber,
+                                                unfocusedBorderColor = CyberBorder,
+                                                focusedTextColor = Color.White,
+                                                unfocusedTextColor = Color.White,
+                                                focusedLabelColor = CyberAmber,
+                                                unfocusedLabelColor = CyberMuted
+                                            ),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .testTag("vault_legacy_pin_input")
+                                        )
+                                        Button(
+                                            onClick = {
+                                                val pinChars = legacyPinInput.toCharArray()
+                                                legacyPinInput = ""
+                                                if (pinChars.isEmpty()) {
+                                                    legacyPinProbeMessage = "Введите старый ПИН перед проверкой."
+                                                    return@Button
+                                                }
+                                                isProbingLegacyPin = true
+                                                scope.launch {
+                                                    try {
+                                                        val probe = withContext(Dispatchers.IO) {
+                                                            GhostCryptoVault.probeLegacyPinForProfile(
+                                                                context = context,
+                                                                profile = GhostCryptoVault.activeProfile,
+                                                                legacyPin = pinChars,
+                                                                sampleFile = failedFile
+                                                            )
+                                                        }
+                                                        legacyPinProbeMessage = probe.detailRu
+                                                        statusMessage = probe.detailRu
+                                                        if (probe.fileAuthenticated) {
+                                                            withContext(Dispatchers.IO) {
+                                                                VaultIndexEngine.setMatchedKeyHint(
+                                                                    context = context,
+                                                                    profile = GhostCryptoVault.activeProfile,
+                                                                    fileName = failedFile.name,
+                                                                    matchedKeyHint = probe.matchedKind?.labelRu ?: "Старый ПИН"
+                                                                )
+                                                            }
+                                                            openSelectedDiskFile(failedFile)
+                                                        }
+                                                    } catch (e: Exception) {
+                                                        legacyPinProbeMessage = "Ошибка проверки ПИН: ${e.message}"
+                                                    } finally {
+                                                        Arrays.fill(pinChars, '0')
+                                                        isProbingLegacyPin = false
+                                                    }
+                                                }
+                                            },
+                                            enabled = !isProbingLegacyPin && !isRunningVaultDiag,
+                                            colors = ButtonDefaults.buttonColors(containerColor = CyberAmber),
+                                            shape = RoundedCornerShape(8.dp),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .heightIn(min = 48.dp)
+                                                .testTag("vault_legacy_pin_probe_btn")
+                                        ) {
+                                            Text(
+                                                if (isProbingLegacyPin) "ПРОВЕРКА КЛЮЧА..." else "ПРОВЕРИТЬ СТАРЫЙ ПИН",
+                                                color = Color.Black,
+                                                fontFamily = FontFamily.Monospace,
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 10.sp
+                                            )
+                                        }
+                                        legacyPinProbeMessage?.let { msg ->
+                                            Text(
+                                                text = msg,
+                                                color = CyberCyan,
+                                                fontFamily = FontFamily.Monospace,
+                                                fontSize = 9.5.sp
+                                            )
+                                        }
+                                    }
+
                                     Button(
                                         onClick = {
                                             isRunningVaultDiag = true
@@ -1403,7 +1582,10 @@ fun GhostVaultDialog(
                                         shape = RoundedCornerShape(8.dp),
                                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                                         colors = ButtonDefaults.buttonColors(containerColor = CyberCyan),
-                                        modifier = Modifier.testTag("vault_diagnose_single_btn")
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 48.dp)
+                                            .testTag("vault_diagnose_single_btn")
                                     ) {
                                         Text(
                                             "READ-ONLY ДИАГНОСТИКА КЛЮЧА",
@@ -1414,7 +1596,6 @@ fun GhostVaultDialog(
                                             textAlign = TextAlign.Center
                                         )
                                     }
-                                    Spacer(modifier = Modifier.height(6.dp))
                                     OutlinedButton(
                                         onClick = {
                                             isRunningVaultDiag = true
@@ -1446,7 +1627,10 @@ fun GhostVaultDialog(
                                         enabled = !isRunningVaultDiag,
                                         shape = RoundedCornerShape(8.dp),
                                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                                        modifier = Modifier.testTag("vault_recover_copy_btn")
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 48.dp)
+                                            .testTag("vault_recover_copy_btn")
                                     ) {
                                         Text(
                                             "ВОССТАНОВИТЬ КОПИЮ (НОВЫЙ .GCF)",
@@ -1771,43 +1955,7 @@ fun GhostVaultDialog(
                                             .background(CyberSurface, RoundedCornerShape(6.dp))
                                             .border(1.dp, if (ttlText.isNotEmpty()) CyberAmber.copy(alpha = 0.5f) else CyberBorder, RoundedCornerShape(6.dp))
                                             .clickable {
-                                                selectedFile = file
-                                                isDecrypting = true
-                                                scope.launch {
-                                                    try {
-                                                        cleanupPreviewMedia()
-                                                        if (isVideo) {
-                                                            if (GhostCryptoVault.isGcf2File(file)) {
-                                                                val ds = withContext(Dispatchers.IO) {
-                                                                    GhostCryptoVault.openGcf2DataSourceAuthorized(context, file)
-                                                                }
-                                                                if (ds != null) {
-                                                                    streamingVideoDataSource = ds
-                                                                } else {
-                                                                    decryptedVideoFile = withContext(Dispatchers.IO) {
-                                                                        GhostCryptoVault.decryptToEphemeralFileAuthorized(context, file)
-                                                                    }
-                                                                }
-                                                            } else {
-                                                                decryptedVideoFile = withContext(Dispatchers.IO) {
-                                                                    GhostCryptoVault.decryptToEphemeralFileAuthorized(context, file)
-                                                                }
-                                                            }
-                                                        } else {
-                                                            val raw = withContext(Dispatchers.IO) {
-                                                                GhostCryptoVault.decryptToRamAuthorized(context, file)
-                                                            }
-                                                            decryptedRawBytes = raw
-                                                            decryptedBitmap = withContext(Dispatchers.Default) {
-                                                                BitmapFactory.decodeByteArray(raw, 0, raw.size)
-                                                            }
-                                                        }
-                                                    } catch (e: Exception) {
-                                                        statusMessage = "ОШИБКА РАСШИФРОВКИ: ${e.message}"
-                                                    } finally {
-                                                        isDecrypting = false
-                                                    }
-                                                }
+                                                openSelectedDiskFile(file)
                                             }
                                             .padding(10.dp),
                                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -2577,146 +2725,6 @@ fun GhostVaultDialog(
                     containerColor = CyberSurface
                 )
             }
-        }
-    }
-}
-
-@Composable
-private fun Gcf2StreamingVideoPlayer(
-    dataSource: EncryptedMediaDataSource,
-    onError: (String) -> Unit,
-    modifier: Modifier = Modifier
-) {
-    var mediaPlayer by remember(dataSource) { mutableStateOf<MediaPlayer?>(null) }
-    var isPlaying by remember(dataSource) { mutableStateOf(false) }
-    var durationMs by remember(dataSource) { mutableStateOf(0) }
-    var positionMs by remember(dataSource) { mutableStateOf(0) }
-    var isPrepared by remember(dataSource) { mutableStateOf(false) }
-
-    LaunchedEffect(mediaPlayer, isPlaying, isPrepared) {
-        while (isPlaying && isPrepared) {
-            try {
-                positionMs = mediaPlayer?.currentPosition ?: 0
-            } catch (_: Exception) {}
-            delay(250)
-        }
-    }
-
-    DisposableEffect(dataSource) {
-        onDispose {
-            try {
-                mediaPlayer?.stop()
-                mediaPlayer?.release()
-            } catch (_: Exception) {}
-            mediaPlayer = null
-        }
-    }
-
-    Box(modifier = modifier.background(Color.Black)) {
-        androidx.compose.ui.viewinterop.AndroidView(
-            factory = { ctx ->
-                SurfaceView(ctx).apply {
-                    holder.addCallback(object : SurfaceHolder.Callback {
-                        override fun surfaceCreated(holder: SurfaceHolder) {
-                            try {
-                                val mp = MediaPlayer().apply {
-                                    setSurface(holder.surface)
-                                    setDataSource(dataSource)
-                                    setOnPreparedListener { readyMp ->
-                                        isPrepared = true
-                                        durationMs = readyMp.duration.coerceAtLeast(1)
-                                        readyMp.start()
-                                        isPlaying = true
-                                    }
-                                    setOnCompletionListener {
-                                        isPlaying = false
-                                    }
-                                    setOnErrorListener { _, what, extra ->
-                                        onError("GCF2 ПЛЕЕР: код $what/$extra")
-                                        true
-                                    }
-                                    prepareAsync()
-                                }
-                                mediaPlayer = mp
-                            } catch (e: Exception) {
-                                onError("GCF2 STREAM ОШИБКА: ${e.message}")
-                            }
-                        }
-
-                        override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {}
-
-                        override fun surfaceDestroyed(holder: SurfaceHolder) {
-                            try {
-                                mediaPlayer?.setSurface(null)
-                                mediaPlayer?.release()
-                            } catch (_: Exception) {}
-                            mediaPlayer = null
-                            isPrepared = false
-                            isPlaying = false
-                        }
-                    })
-                }
-            },
-            modifier = Modifier.fillMaxSize()
-        )
-
-        Row(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .background(Color.Black.copy(alpha = 0.72f))
-                .padding(horizontal = 8.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            IconButton(
-                onClick = {
-                    val mp = mediaPlayer ?: return@IconButton
-                    if (!isPrepared) return@IconButton
-                    if (mp.isPlaying) {
-                        mp.pause()
-                        isPlaying = false
-                    } else {
-                        mp.start()
-                        isPlaying = true
-                    }
-                },
-                modifier = Modifier.size(48.dp)
-            ) {
-                Icon(
-                    imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                    contentDescription = "Воспроизведение / Пауза",
-                    tint = CyberGreen
-                )
-            }
-
-            if (durationMs > 0) {
-                Slider(
-                    value = positionMs.toFloat().coerceIn(0f, durationMs.toFloat()),
-                    onValueChange = { v ->
-                        positionMs = v.toInt()
-                        if (isPrepared) {
-                            try { mediaPlayer?.seekTo(v.toInt()) } catch (_: Exception) {}
-                        }
-                    },
-                    valueRange = 0f..durationMs.toFloat(),
-                    modifier = Modifier.weight(1f),
-                    colors = SliderDefaults.colors(
-                        thumbColor = CyberGreen,
-                        activeTrackColor = CyberGreen,
-                        inactiveTrackColor = CyberBorder
-                    )
-                )
-            } else {
-                Spacer(modifier = Modifier.weight(1f))
-            }
-
-            Text(
-                text = "GCF2 • ${positionMs / 1000}/${durationMs / 1000}с",
-                color = CyberCyan,
-                fontFamily = FontFamily.Monospace,
-                fontSize = 9.sp
-            )
         }
     }
 }

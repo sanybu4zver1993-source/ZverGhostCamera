@@ -14,15 +14,18 @@ import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
+import java.io.RandomAccessFile
 import java.security.KeyStore
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.Arrays
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicLong
 import javax.crypto.*
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.PBEKeySpec
 import javax.crypto.spec.SecretKeySpec
+import org.json.JSONArray
 
 /**
  * GhostCryptoVault v3.0:
@@ -49,12 +52,17 @@ object GhostCryptoVault {
 
     private const val DURESS_SALT_FILE = "salt_duress.dat"
     private const val DURESS_KEY_FILE = "wrapped_duress.key"
+    private const val MAX_KEYRING_HISTORY = 24
+
+    class KeyStoreUnavailableException(message: String, cause: Throwable? = null) : IOException(message, cause)
 
     private val secureRandom = SecureRandom()
 
     enum class VaultProfile(val dirName: String, val saltFile: String, val keyFile: String) {
         MAIN("vault_main", "salt_main.dat", "wrapped_main.key"),
         DECOY("vault_decoy", "salt_decoy.dat", "wrapped_decoy.key");
+
+        fun keyringHistoryFileName(): String = "keyring_history_${name}.dat"
 
         fun getDirectory(context: Context): File {
             val dir = File(context.filesDir, dirName)
@@ -84,10 +92,53 @@ object GhostCryptoVault {
     enum class KeySourceKind(val labelRu: String) {
         ACTIVE_MAIN_PIN("PIN-ключ MAIN (PBKDF2)"),
         ACTIVE_DECOY_PIN("PIN-ключ DECOY (PBKDF2)"),
+        LEGACY_MAIN_PIN("Старый PIN-ключ MAIN (архив)"),
+        LEGACY_DECOY_PIN("Старый PIN-ключ DECOY (архив)"),
         KEYSTORE_MAIN_FALLBACK("KeyStore Fallback (Ghost_Vault_MAIN)"),
         KEYSTORE_DECOY_FALLBACK("KeyStore Fallback (Ghost_Vault_DECOY)"),
         UNKNOWN_OR_CORRUPTED("Неизвестный ключ / Повреждён")
     }
+
+    enum class DecryptVerdict(val titleRu: String, val actionHintRu: String) {
+        OK("Расшифровано", ""),
+        CORRUPTED_OR_TRUNCATED(
+            "Файл повреждён или обрезан",
+            "Заголовок GCF или длина шифротекста некорректны (возможен сбой записи)."
+        ),
+        KEYSTORE_ALIAS_LOST(
+            "Аппаратный ключ KeyStore недоступен",
+            "Системный ключ AndroidKeyStore отсутствует или временно заблокирован."
+        ),
+        WRONG_KEY_TRY_OLD_PIN(
+            "Ключ из другой эпохи ПИН-кода",
+            "Файл может быть зашифрован прежним ПИН-кодом — попробуйте ввести старый ПИН ниже."
+        ),
+        WRONG_CONTOUR_OR_KEY(
+            "Несовпадение ключа GCM или контура",
+            "Файл не открывается текущим ключом и KeyStore-резервом профиля (попробуйте старый ПИН или read-only диагностику)."
+        )
+    }
+
+    data class DecryptFailureInfo(
+        val verdict: DecryptVerdict,
+        val activeKeyLabel: String,
+        val hasArchivedKeyring: Boolean,
+        val detailRu: String
+    )
+
+    data class LegacyPinProbeResult(
+        val matchedKeyCount: Int,
+        val fileAuthenticated: Boolean,
+        val matchedKind: KeySourceKind?,
+        val detailRu: String
+    )
+
+    data class CaptureKeySnapshot(
+        val key: SecretKey,
+        val profile: VaultProfile,
+        val generation: Long,
+        val sourceLabel: String
+    )
 
     data class GcfHeaderInfo(
         val fileName: String,
@@ -115,12 +166,23 @@ object GhostCryptoVault {
     )
 
     private val ramLock = Any()
+    private val vaultMutex = Any()
     private val ramShots = mutableListOf<RamShot>()
+    private val sessionGenerationCounter = AtomicLong(1L)
 
     // Active unlocked session key cache (stored only in RAM while unlocked)
+    @Volatile
     private var activeMainKey: SecretKey? = null
+    @Volatile
     private var activeDecoyKey: SecretKey? = null
+    @Volatile
     var activeProfile: VaultProfile = VaultProfile.MAIN
+
+    // Legacy epoch keys unlocked in RAM for the current session only (cleared on lockSession/cryptoShred)
+    private val unlockedLegacyMainKeys = mutableListOf<SecretKey>()
+    private val unlockedLegacyDecoyKeys = mutableListOf<SecretKey>()
+
+    fun currentSessionGeneration(): Long = sessionGenerationCounter.get()
 
     fun isConfigured(context: Context): Boolean {
         val saltFile = File(context.filesDir, VaultProfile.MAIN.saltFile)
@@ -140,8 +202,20 @@ object GhostCryptoVault {
         return saltFile.exists() && keyFile.exists()
     }
 
+    fun isProfilePinConfigured(context: Context, profile: VaultProfile): Boolean =
+        when (profile) {
+            VaultProfile.MAIN -> isConfigured(context)
+            VaultProfile.DECOY -> hasDecoyConfigured(context)
+        }
+
+    fun hasLegacyKeyringHistory(context: Context, profile: VaultProfile): Boolean {
+        val histFile = File(context.filesDir, profile.keyringHistoryFileName())
+        return histFile.exists() && histFile.length() > 4L
+    }
+
     /**
      * Initializes or updates PIN credentials for Main, optional Decoy, and optional Duress vaults.
+     * Existing wrapped keys for MAIN/DECOY are archived into keyring_history_<profile>.dat before overwrite.
      * PINs are accepted strictly as CharArray and zero-filled in finally.
      */
     fun setupVaultPins(
@@ -150,30 +224,77 @@ object GhostCryptoVault {
         decoyPin: CharArray?,
         duressPin: CharArray? = null
     ) {
-        try {
-            setupProfileKey(context, VaultProfile.MAIN, mainPin)
-            activeProfile = VaultProfile.MAIN
-            ZverPrefs.touchActivity(context)
-            ZverPrefs.resetFailedPinAttempts(context)
+        synchronized(vaultMutex) {
+            try {
+                setupProfileKey(context, VaultProfile.MAIN, mainPin)
+                activeProfile = VaultProfile.MAIN
+                sessionGenerationCounter.incrementAndGet()
+                ZverPrefs.touchActivity(context)
+                ZverPrefs.resetFailedPinAttempts(context)
 
-            if (decoyPin != null && decoyPin.isNotEmpty()) {
-                setupProfileKey(context, VaultProfile.DECOY, decoyPin)
+                if (decoyPin != null && decoyPin.isNotEmpty()) {
+                    setupProfileKey(context, VaultProfile.DECOY, decoyPin)
+                }
+
+                if (duressPin != null && duressPin.isNotEmpty()) {
+                    setupWrappedPinFiles(
+                        saltFile = File(context.filesDir, DURESS_SALT_FILE),
+                        keyFile = File(context.filesDir, DURESS_KEY_FILE),
+                        pin = duressPin
+                    )
+                } else {
+                    shredFile(File(context.filesDir, DURESS_SALT_FILE))
+                    shredFile(File(context.filesDir, DURESS_KEY_FILE))
+                }
+            } finally {
+                Arrays.fill(mainPin, '0')
+                decoyPin?.let { Arrays.fill(it, '0') }
+                duressPin?.let { Arrays.fill(it, '0') }
             }
+        }
+    }
 
-            if (duressPin != null && duressPin.isNotEmpty()) {
-                setupWrappedPinFiles(
-                    saltFile = File(context.filesDir, DURESS_SALT_FILE),
-                    keyFile = File(context.filesDir, DURESS_KEY_FILE),
-                    pin = duressPin
+    /**
+     * Changes the PIN for [profile] while preserving the active data-encryption key whenever it is
+     * unlocked (or unwrapped via [oldPinOrNull]), and archives the prior wrapped epoch in keyring_history.
+     * Ensures zero split-brain for existing .gcf files after a PIN change.
+     */
+    fun changePinAuthorized(
+        context: Context,
+        profile: VaultProfile,
+        newPin: CharArray,
+        oldPinOrNull: CharArray? = null
+    ): Boolean {
+        synchronized(vaultMutex) {
+            return try {
+                if (newPin.isEmpty()) return false
+                val saltFile = File(context.filesDir, profile.saltFile)
+                val keyFile = File(context.filesDir, profile.keyFile)
+                var currentVaultKey = if (profile == VaultProfile.MAIN) activeMainKey else activeDecoyKey
+                if (currentVaultKey == null && oldPinOrNull != null && oldPinOrNull.isNotEmpty()) {
+                    currentVaultKey = tryUnwrapFiles(saltFile, keyFile, oldPinOrNull)
+                }
+                if (currentVaultKey == null) return false
+
+                archiveExistingPinEpoch(context, profile, saltFile, keyFile)
+                val rewrapped = setupWrappedPinFiles(
+                    saltFile = saltFile,
+                    keyFile = keyFile,
+                    pin = newPin,
+                    existingVaultKey = currentVaultKey
                 )
-            } else {
-                shredFile(File(context.filesDir, DURESS_SALT_FILE))
-                shredFile(File(context.filesDir, DURESS_KEY_FILE))
+                if (profile == VaultProfile.MAIN) {
+                    activeMainKey = rewrapped
+                } else {
+                    activeDecoyKey = rewrapped
+                }
+                sessionGenerationCounter.incrementAndGet()
+                ZverPrefs.touchActivity(context)
+                true
+            } finally {
+                Arrays.fill(newPin, '0')
+                oldPinOrNull?.let { Arrays.fill(it, '0') }
             }
-        } finally {
-            Arrays.fill(mainPin, '0')
-            decoyPin?.let { Arrays.fill(it, '0') }
-            duressPin?.let { Arrays.fill(it, '0') }
         }
     }
 
@@ -182,9 +303,12 @@ object GhostCryptoVault {
         profile: VaultProfile,
         pin: CharArray
     ) {
+        val saltFile = File(context.filesDir, profile.saltFile)
+        val keyFile = File(context.filesDir, profile.keyFile)
+        archiveExistingPinEpoch(context, profile, saltFile, keyFile)
         val key = setupWrappedPinFiles(
-            saltFile = File(context.filesDir, profile.saltFile),
-            keyFile = File(context.filesDir, profile.keyFile),
+            saltFile = saltFile,
+            keyFile = keyFile,
             pin = pin
         )
         if (profile == VaultProfile.MAIN) {
@@ -194,19 +318,101 @@ object GhostCryptoVault {
         }
     }
 
+    private fun writeBytesAtomically(targetFile: File, data: ByteArray) {
+        targetFile.parentFile?.let { if (!it.exists()) it.mkdirs() }
+        val tmpFile = File(targetFile.parentFile, "${targetFile.name}.tmp")
+        try {
+            FileOutputStream(tmpFile).use { fos ->
+                fos.write(data)
+                fos.flush()
+                fos.fd.sync()
+            }
+            if (!tmpFile.renameTo(targetFile)) {
+                FileInputStream(tmpFile).use { input ->
+                    FileOutputStream(targetFile).use { out ->
+                        input.copyTo(out)
+                        out.fd.sync()
+                    }
+                }
+                shredFile(tmpFile)
+            }
+        } catch (e: Exception) {
+            shredFile(tmpFile)
+            throw e
+        }
+    }
+
+    private fun archiveExistingPinEpoch(
+        context: Context,
+        profile: VaultProfile,
+        saltFile: File,
+        keyFile: File
+    ) {
+        if (!saltFile.exists() || !keyFile.exists()) return
+        val salt = try { FileInputStream(saltFile).use { it.readBytes() } } catch (_: Exception) { return }
+        val keyBlob = try { FileInputStream(keyFile).use { it.readBytes() } } catch (_: Exception) {
+            Arrays.fill(salt, 0.toByte())
+            return
+        }
+        try {
+            if (salt.size < SALT_LEN || keyBlob.size < (GCM_IV_LEN + 16)) return
+            val saltB64 = Base64.encodeToString(salt, Base64.NO_WRAP)
+            val keyB64 = Base64.encodeToString(keyBlob, Base64.NO_WRAP)
+            val histFile = File(context.filesDir, profile.keyringHistoryFileName())
+            val existingArr = if (histFile.exists() && histFile.length() > 2L) {
+                try {
+                    JSONArray(FileInputStream(histFile).use { String(it.readBytes(), Charsets.UTF_8) })
+                } catch (_: Exception) {
+                    JSONArray()
+                }
+            } else {
+                JSONArray()
+            }
+
+            val updated = JSONArray()
+            var alreadyPresent = false
+            for (i in 0 until existingArr.length()) {
+                val obj = existingArr.optJSONObject(i) ?: continue
+                if (obj.optString("salt_b64") == saltB64 && obj.optString("key_b64") == keyB64) {
+                    alreadyPresent = true
+                }
+                updated.put(obj)
+            }
+            if (!alreadyPresent) {
+                updated.put(JSONObject().apply {
+                    put("ts", System.currentTimeMillis())
+                    put("salt_b64", saltB64)
+                    put("key_b64", keyB64)
+                })
+            }
+
+            val trimmed = JSONArray()
+            val start = maxOf(0, updated.length() - MAX_KEYRING_HISTORY)
+            for (i in start until updated.length()) {
+                trimmed.put(updated.getJSONObject(i))
+            }
+            writeBytesAtomically(histFile, trimmed.toString().toByteArray(Charsets.UTF_8))
+        } catch (_: Exception) {
+        } finally {
+            Arrays.fill(salt, 0.toByte())
+            Arrays.fill(keyBlob, 0.toByte())
+        }
+    }
+
     private fun setupWrappedPinFiles(
         saltFile: File,
         keyFile: File,
-        pin: CharArray
+        pin: CharArray,
+        existingVaultKey: SecretKey? = null
     ): SecretKey {
         val salt = ByteArray(SALT_LEN)
         secureRandom.nextBytes(salt)
 
         val kek = deriveKekFromPin(pin, salt)
 
-        val keyGen = KeyGenerator.getInstance("AES")
-        keyGen.init(256)
-        val vaultAesKey = keyGen.generateKey()
+        val vaultAesKey = existingVaultKey ?: KeyGenerator.getInstance("AES").apply {
+            init(256)
+        }.generateKey()
 
         val iv = ByteArray(GCM_IV_LEN)
         secureRandom.nextBytes(iv)
@@ -215,19 +421,19 @@ object GhostCryptoVault {
         cipher.init(Cipher.WRAP_MODE, kek, GCMParameterSpec(GCM_TAG_LEN, iv))
         val wrappedKeyBytes = cipher.wrap(vaultAesKey)
 
-        FileOutputStream(saltFile).use {
-            it.write(salt)
-            it.fd.sync()
-        }
+        val keyBlob = ByteArray(iv.size + wrappedKeyBytes.size)
+        System.arraycopy(iv, 0, keyBlob, 0, iv.size)
+        System.arraycopy(wrappedKeyBytes, 0, keyBlob, iv.size, wrappedKeyBytes.size)
 
-        FileOutputStream(keyFile).use { fos ->
-            fos.write(iv)
-            fos.write(wrappedKeyBytes)
-            fos.fd.sync()
+        try {
+            writeBytesAtomically(saltFile, salt)
+            writeBytesAtomically(keyFile, keyBlob)
+        } finally {
+            Arrays.fill(salt, 0.toByte())
+            Arrays.fill(iv, 0.toByte())
+            Arrays.fill(keyBlob, 0.toByte())
+            Arrays.fill(wrappedKeyBytes, 0.toByte())
         }
-
-        Arrays.fill(salt, 0.toByte())
-        Arrays.fill(iv, 0.toByte())
         return vaultAesKey
     }
 
@@ -236,62 +442,68 @@ object GhostCryptoVault {
      * DURESS silently crypto-shreds MAIN + Monolith + RAM shots and opens DECOY.
      */
     fun unlockWithPinOutcome(context: Context, pin: CharArray): UnlockOutcome {
-        try {
-            // 1. Try Main Vault
-            if (isConfigured(context)) {
-                val key = tryUnwrapFiles(
-                    File(context.filesDir, VaultProfile.MAIN.saltFile),
-                    File(context.filesDir, VaultProfile.MAIN.keyFile),
-                    pin
-                )
-                if (key != null) {
-                    activeMainKey = key
-                    activeProfile = VaultProfile.MAIN
-                    ZverPrefs.resetFailedPinAttempts(context)
-                    ZverPrefs.touchActivity(context)
-                    return UnlockOutcome.MAIN
+        synchronized(vaultMutex) {
+            try {
+                // 1. Try Main Vault
+                if (isConfigured(context)) {
+                    val key = tryUnwrapFiles(
+                        File(context.filesDir, VaultProfile.MAIN.saltFile),
+                        File(context.filesDir, VaultProfile.MAIN.keyFile),
+                        pin
+                    )
+                    if (key != null) {
+                        activeMainKey = key
+                        activeProfile = VaultProfile.MAIN
+                        sessionGenerationCounter.incrementAndGet()
+                        ZverPrefs.resetFailedPinAttempts(context)
+                        ZverPrefs.touchActivity(context)
+                        return UnlockOutcome.MAIN
+                    }
                 }
-            }
 
-            // 2. Try Decoy Vault
-            if (hasDecoyConfigured(context)) {
-                val key = tryUnwrapFiles(
-                    File(context.filesDir, VaultProfile.DECOY.saltFile),
-                    File(context.filesDir, VaultProfile.DECOY.keyFile),
-                    pin
-                )
-                if (key != null) {
-                    activeDecoyKey = key
-                    activeProfile = VaultProfile.DECOY
-                    ZverPrefs.resetFailedPinAttempts(context)
-                    ZverPrefs.touchActivity(context)
-                    return UnlockOutcome.DECOY
+                // 2. Try Decoy Vault
+                if (hasDecoyConfigured(context)) {
+                    val key = tryUnwrapFiles(
+                        File(context.filesDir, VaultProfile.DECOY.saltFile),
+                        File(context.filesDir, VaultProfile.DECOY.keyFile),
+                        pin
+                    )
+                    if (key != null) {
+                        activeDecoyKey = key
+                        activeProfile = VaultProfile.DECOY
+                        sessionGenerationCounter.incrementAndGet()
+                        ZverPrefs.resetFailedPinAttempts(context)
+                        ZverPrefs.touchActivity(context)
+                        return UnlockOutcome.DECOY
+                    }
                 }
-            }
 
-            // 3. Try Duress PIN (Silent Plausible-Deniability Panic Shred)
-            if (hasDuressConfigured(context)) {
-                val duressMatch = tryUnwrapFiles(
-                    File(context.filesDir, DURESS_SALT_FILE),
-                    File(context.filesDir, DURESS_KEY_FILE),
-                    pin
-                )
-                if (duressMatch != null) {
-                    clearRamShots()
-                    shredProfile(context, VaultProfile.MAIN)
-                    MonoVaultEngine.cryptoShredMonolith(context)
-                    shredFile(File(context.filesDir, DURESS_SALT_FILE))
-                    shredFile(File(context.filesDir, DURESS_KEY_FILE))
-                    activeMainKey = null
-                    activeProfile = VaultProfile.DECOY
-                    ZverPrefs.resetFailedPinAttempts(context)
-                    return UnlockOutcome.DURESS_WIPED
+                // 3. Try Duress PIN (Silent Plausible-Deniability Panic Shred)
+                if (hasDuressConfigured(context)) {
+                    val duressMatch = tryUnwrapFiles(
+                        File(context.filesDir, DURESS_SALT_FILE),
+                        File(context.filesDir, DURESS_KEY_FILE),
+                        pin
+                    )
+                    if (duressMatch != null) {
+                        clearRamShots()
+                        shredProfile(context, VaultProfile.MAIN)
+                        MonoVaultEngine.cryptoShredMonolith(context)
+                        shredFile(File(context.filesDir, DURESS_SALT_FILE))
+                        shredFile(File(context.filesDir, DURESS_KEY_FILE))
+                        activeMainKey = null
+                        unlockedLegacyMainKeys.clear()
+                        activeProfile = VaultProfile.DECOY
+                        sessionGenerationCounter.incrementAndGet()
+                        ZverPrefs.resetFailedPinAttempts(context)
+                        return UnlockOutcome.DURESS_WIPED
+                    }
                 }
-            }
 
-            return UnlockOutcome.INVALID
-        } finally {
-            Arrays.fill(pin, '0')
+                return UnlockOutcome.INVALID
+            } finally {
+                Arrays.fill(pin, '0')
+            }
         }
     }
 
@@ -303,12 +515,120 @@ object GhostCryptoVault {
         }
     }
 
+    /**
+     * Probes [legacyPin] against [profile]'s archived keyring epochs (and active wrapped key if needed),
+     * caching any unwrapped keys strictly inside volatile RAM for [profile] until lockSession/cryptoShred.
+     * If [sampleFile] is provided, checks whether an unwrapped key authenticates that GCF1/GCF2 file.
+     */
+    fun probeLegacyPinForProfile(
+        context: Context,
+        profile: VaultProfile,
+        legacyPin: CharArray,
+        sampleFile: File? = null
+    ): LegacyPinProbeResult {
+        synchronized(vaultMutex) {
+            val discovered = mutableListOf<SecretKey>()
+            try {
+                if (legacyPin.isEmpty()) {
+                    return LegacyPinProbeResult(0, false, null, "Пустой ПИН не проверяется.")
+                }
+
+                // Check current wrapped files too (helpful if session key mismatch occurred)
+                tryUnwrapFiles(
+                    File(context.filesDir, profile.saltFile),
+                    File(context.filesDir, profile.keyFile),
+                    legacyPin
+                )?.let { discovered.add(it) }
+
+                // Check archived keyring epochs for this profile only
+                val histFile = File(context.filesDir, profile.keyringHistoryFileName())
+                if (histFile.exists() && histFile.length() > 2L) {
+                    val rawJson = try {
+                        FileInputStream(histFile).use { String(it.readBytes(), Charsets.UTF_8) }
+                    } catch (_: Exception) {
+                        "[]"
+                    }
+                    val arr = try { JSONArray(rawJson) } catch (_: Exception) { JSONArray() }
+                    for (i in (arr.length() - 1) downTo 0) {
+                        val obj = arr.optJSONObject(i) ?: continue
+                        val saltB64 = obj.optString("salt_b64", "")
+                        val keyB64 = obj.optString("key_b64", "")
+                        if (saltB64.isEmpty() || keyB64.isEmpty()) continue
+                        val salt = try { Base64.decode(saltB64, Base64.DEFAULT) } catch (_: Exception) { continue }
+                        val keyBlob = try { Base64.decode(keyB64, Base64.DEFAULT) } catch (_: Exception) {
+                            Arrays.fill(salt, 0.toByte())
+                            continue
+                        }
+                        tryUnwrapBytes(salt, keyBlob, legacyPin)?.let { unwrapped ->
+                            discovered.add(unwrapped)
+                        }
+                    }
+                }
+
+                val targetList = if (profile == VaultProfile.MAIN) unlockedLegacyMainKeys else unlockedLegacyDecoyKeys
+                var newlyCached = 0
+                for (k in discovered) {
+                    val kEncoded = try { k.encoded } catch (_: Exception) { null }
+                    val alreadyIn = targetList.any { existing ->
+                        val exEnc = try { existing.encoded } catch (_: Exception) { null }
+                        if (kEncoded != null && exEnc != null) kEncoded.contentEquals(exEnc) else existing === k
+                    }
+                    if (!alreadyIn) {
+                        targetList.add(k)
+                        newlyCached++
+                    }
+                }
+
+                if (sampleFile != null && sampleFile.exists()) {
+                    val matched = targetList.firstOrNull { keyAuthenticatesFile(sampleFile, it) }
+                    if (matched != null) {
+                        val kind = if (profile == VaultProfile.MAIN) KeySourceKind.LEGACY_MAIN_PIN else KeySourceKind.LEGACY_DECOY_PIN
+                        return LegacyPinProbeResult(
+                            matchedKeyCount = discovered.size,
+                            fileAuthenticated = true,
+                            matchedKind = kind,
+                            detailRu = "Старый ПИН подошёл к файлу! Ключ загружен в ОЗУ сессии."
+                        )
+                    }
+                    return LegacyPinProbeResult(
+                        matchedKeyCount = discovered.size,
+                        fileAuthenticated = false,
+                        matchedKind = null,
+                        detailRu = if (discovered.isEmpty()) {
+                            "Этот старый ПИН не найден в архиве ключей ${profile.name}."
+                        } else {
+                            "Старый ПИН подошёл к архиву ($discovered.size эпох), но к этому файлу не подходит."
+                        }
+                    )
+                }
+
+                return LegacyPinProbeResult(
+                    matchedKeyCount = discovered.size,
+                    fileAuthenticated = discovered.isNotEmpty(),
+                    matchedKind = if (discovered.isNotEmpty()) {
+                        if (profile == VaultProfile.MAIN) KeySourceKind.LEGACY_MAIN_PIN else KeySourceKind.LEGACY_DECOY_PIN
+                    } else null,
+                    detailRu = if (discovered.isNotEmpty()) {
+                        "Разблокировано архивных ключей: ${discovered.size} (добавлено в ОЗУ: $newlyCached)."
+                    } else {
+                        "Архивный ключ для этого ПИН-кода не найден."
+                    }
+                )
+            } finally {
+                Arrays.fill(legacyPin, '0')
+            }
+        }
+    }
+
     private fun tryUnwrapFiles(saltFile: File, keyFile: File, pin: CharArray): SecretKey? {
         if (!saltFile.exists() || !keyFile.exists()) return null
 
         val salt = FileInputStream(saltFile).use { it.readBytes() }
         val keyFileData = FileInputStream(keyFile).use { it.readBytes() }
+        return tryUnwrapBytes(salt, keyFileData, pin)
+    }
 
+    private fun tryUnwrapBytes(salt: ByteArray, keyFileData: ByteArray, pin: CharArray): SecretKey? {
         if (salt.size < SALT_LEN || keyFileData.size < (GCM_IV_LEN + 16)) {
             Arrays.fill(salt, 0.toByte())
             Arrays.fill(keyFileData, 0.toByte())
@@ -352,21 +672,54 @@ object GhostCryptoVault {
         (activeProfile == VaultProfile.MAIN && activeMainKey != null) ||
             (activeProfile == VaultProfile.DECOY && activeDecoyKey != null)
 
-    fun getActiveVaultKey(context: Context): SecretKey {
-        val key = if (activeProfile == VaultProfile.MAIN) activeMainKey else activeDecoyKey
-        if (key != null) return key
-        return getHardwareKeystoreKey(context, "Ghost_Vault_${activeProfile.name}")
+    fun getVaultKeyForProfile(context: Context, profile: VaultProfile): SecretKey {
+        synchronized(vaultMutex) {
+            val key = if (profile == VaultProfile.MAIN) activeMainKey else activeDecoyKey
+            if (key != null) return key
+            return getHardwareKeystoreKey(context, "Ghost_Vault_${profile.name}")
+        }
+    }
+
+    fun getActiveVaultKey(context: Context): SecretKey = getVaultKeyForProfile(context, activeProfile)
+
+    fun getActiveKeySourceKind(context: Context, profile: VaultProfile = activeProfile): KeySourceKind {
+        val unlockedPin = if (profile == VaultProfile.MAIN) activeMainKey else activeDecoyKey
+        return when {
+            unlockedPin != null && profile == VaultProfile.MAIN -> KeySourceKind.ACTIVE_MAIN_PIN
+            unlockedPin != null && profile == VaultProfile.DECOY -> KeySourceKind.ACTIVE_DECOY_PIN
+            profile == VaultProfile.MAIN -> KeySourceKind.KEYSTORE_MAIN_FALLBACK
+            else -> KeySourceKind.KEYSTORE_DECOY_FALLBACK
+        }
     }
 
     fun getActiveVaultKeySourceLabel(context: Context): String {
-        val unlockedPin = if (activeProfile == VaultProfile.MAIN) activeMainKey else activeDecoyKey
+        val profile = activeProfile
+        val unlockedPin = if (profile == VaultProfile.MAIN) activeMainKey else activeDecoyKey
         return when {
-            unlockedPin != null && activeProfile == VaultProfile.MAIN -> KeySourceKind.ACTIVE_MAIN_PIN.labelRu
-            unlockedPin != null && activeProfile == VaultProfile.DECOY -> KeySourceKind.ACTIVE_DECOY_PIN.labelRu
-            isConfigured(context) -> "KeyStore Fallback при настроенном PIN (Ghost_Vault_${activeProfile.name})"
-            else -> "KeyStore Fallback (Ghost_Vault_${activeProfile.name})"
+            unlockedPin != null && profile == VaultProfile.MAIN -> KeySourceKind.ACTIVE_MAIN_PIN.labelRu
+            unlockedPin != null && profile == VaultProfile.DECOY -> KeySourceKind.ACTIVE_DECOY_PIN.labelRu
+            isProfilePinConfigured(context, profile) -> "KeyStore Fallback при настроенном PIN (Ghost_Vault_${profile.name})"
+            else -> "KeyStore Fallback (Ghost_Vault_${profile.name})"
         }
     }
+
+    fun captureKeySnapshot(context: Context): CaptureKeySnapshot {
+        synchronized(vaultMutex) {
+            val prof = activeProfile
+            val key = getVaultKeyForProfile(context, prof)
+            val gen = sessionGenerationCounter.get()
+            val label = getActiveVaultKeySourceLabel(context)
+            return CaptureKeySnapshot(
+                key = key,
+                profile = prof,
+                generation = gen,
+                sourceLabel = label
+            )
+        }
+    }
+
+    fun isSnapshotCurrent(snapshot: CaptureKeySnapshot): Boolean =
+        snapshot.generation == sessionGenerationCounter.get() && snapshot.profile == activeProfile
 
     private fun getExistingHardwareKeystoreKeyOrNull(alias: String): SecretKey? {
         return try {
@@ -378,34 +731,54 @@ object GhostCryptoVault {
         }
     }
 
-    @Synchronized
     private fun getHardwareKeystoreKey(context: Context, alias: String): SecretKey {
-        val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
-        if (keyStore.containsAlias(alias)) {
-            val entry = keyStore.getEntry(alias, null) as? KeyStore.SecretKeyEntry
-            if (entry != null) return entry.secretKey
+        synchronized(vaultMutex) {
+            val keyStore = try {
+                KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+            } catch (e: Exception) {
+                throw KeyStoreUnavailableException("Не удалось открыть AndroidKeyStore", e)
+            }
+
+            val aliasExists = try {
+                keyStore.containsAlias(alias)
+            } catch (e: Exception) {
+                throw KeyStoreUnavailableException("Сбой проверки KeyStore alias $alias (перезапись запрещена)", e)
+            }
+
+            if (aliasExists) {
+                val entry = try {
+                    keyStore.getEntry(alias, null) as? KeyStore.SecretKeyEntry
+                } catch (e: Exception) {
+                    throw KeyStoreUnavailableException("Аппаратный ключ $alias временно недоступен", e)
+                }
+                if (entry != null) {
+                    return entry.secretKey
+                }
+                // CRITICAL GUARD: NEVER overwrite an existing alias if getEntry returned null/wrong type!
+                throw KeyStoreUnavailableException("Alias $alias существует в KeyStore, но ключ не извлечён — перезапись запрещена!")
+            }
+
+            val isStrongBoxSupported = context.packageManager.hasSystemFeature(PackageManager.FEATURE_STRONGBOX_KEYSTORE)
+
+            val keyGenerator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
+            val builder = KeyGenParameterSpec.Builder(
+                alias,
+                KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
+            )
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setKeySize(256)
+                .setRandomizedEncryptionRequired(false)
+
+            if (isStrongBoxSupported) {
+                try {
+                    builder.setIsStrongBoxBacked(true)
+                } catch (_: Exception) {}
+            }
+
+            keyGenerator.init(builder.build())
+            return keyGenerator.generateKey()
         }
-
-        val isStrongBoxSupported = context.packageManager.hasSystemFeature(PackageManager.FEATURE_STRONGBOX_KEYSTORE)
-
-        val keyGenerator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
-        val builder = KeyGenParameterSpec.Builder(
-            alias,
-            KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
-        )
-            .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-            .setKeySize(256)
-            .setRandomizedEncryptionRequired(false)
-
-        if (isStrongBoxSupported) {
-            try {
-                builder.setIsStrongBoxBacked(true)
-            } catch (_: Exception) {}
-        }
-
-        keyGenerator.init(builder.build())
-        return keyGenerator.generateKey()
     }
 
     // --- EPHEMERAL RAM-ONLY VAULT CONTOUR ---
@@ -650,17 +1023,109 @@ object GhostCryptoVault {
     }
 
     /**
-     * Collects candidate keys strictly limited to [profile] (active session PIN key first, then
-     * existing same-profile AndroidKeyStore fallback). NEVER crosses between MAIN and DECOY.
+     * Collects candidate keys strictly limited to [profile] (active session PIN key -> any
+     * session-probed legacy PIN keys for [profile] -> existing same-profile AndroidKeyStore fallback).
+     * NEVER crosses between MAIN and DECOY.
      */
-    private fun candidateKeysForProfile(profile: VaultProfile): List<SecretKey> {
-        val list = mutableListOf<SecretKey>()
-        val pinKey = if (profile == VaultProfile.MAIN) activeMainKey else activeDecoyKey
-        if (pinKey != null) list.add(pinKey)
-        getExistingHardwareKeystoreKeyOrNull("Ghost_Vault_${profile.name}")?.let { ksKey ->
-            if (list.none { it === ksKey }) list.add(ksKey)
+    fun candidateKeysForProfile(profile: VaultProfile): List<SecretKey> {
+        synchronized(vaultMutex) {
+            val list = mutableListOf<SecretKey>()
+            val pinKey = if (profile == VaultProfile.MAIN) activeMainKey else activeDecoyKey
+            if (pinKey != null) list.add(pinKey)
+            val legacyList = if (profile == VaultProfile.MAIN) unlockedLegacyMainKeys else unlockedLegacyDecoyKeys
+            for (lk in legacyList) {
+                if (list.none { it === lk }) list.add(lk)
+            }
+            getExistingHardwareKeystoreKeyOrNull("Ghost_Vault_${profile.name}")?.let { ksKey ->
+                if (list.none { it === ksKey }) list.add(ksKey)
+            }
+            return list
         }
-        return list
+    }
+
+    private fun keyAuthenticatesFile(file: File, key: SecretKey): Boolean {
+        if (!file.exists()) return false
+        if (isGcf2File(file)) {
+            val h = GcfChunkedCodec.readHeader(file) ?: return false
+            if (h.chunkCount <= 0) return false
+            return try {
+                RandomAccessFile(file, "r").use { raf ->
+                    val probe = GcfChunkedCodec.decryptChunk(raf, h, 0, key)
+                    Arrays.fill(probe, 0.toByte())
+                    true
+                }
+            } catch (_: Exception) {
+                false
+            }
+        }
+        if (file.length() < (MAGIC_HEADER.size + GCM_IV_LEN + 16)) return false
+        val fileBytes = try { FileInputStream(file).use { it.readBytes() } } catch (_: Exception) { return false }
+        val iv = ByteArray(GCM_IV_LEN)
+        return try {
+            if (!MAGIC_HEADER.indices.all { fileBytes[it] == MAGIC_HEADER[it] }) return false
+            System.arraycopy(fileBytes, MAGIC_HEADER.size, iv, 0, GCM_IV_LEN)
+            val cipher = Cipher.getInstance(AES_GCM)
+            cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(GCM_TAG_LEN, iv))
+            val plain = cipher.doFinal(fileBytes, MAGIC_HEADER.size + GCM_IV_LEN, fileBytes.size - MAGIC_HEADER.size - GCM_IV_LEN)
+            Arrays.fill(plain, 0.toByte())
+            true
+        } catch (_: Exception) {
+            false
+        } finally {
+            Arrays.fill(iv, 0.toByte())
+            Arrays.fill(fileBytes, 0.toByte())
+        }
+    }
+
+    fun classifyDecryptFailure(
+        context: Context,
+        file: File,
+        profile: VaultProfile = activeProfile,
+        error: Throwable? = null
+    ): DecryptFailureInfo {
+        val activeLabel = getActiveVaultKeySourceLabel(context)
+        val hasHistory = hasLegacyKeyringHistory(context, profile)
+        val header = inspectGcfHeader(file)
+        if (!header.hasValidMagic || header.ciphertextBytes < 16L) {
+            return DecryptFailureInfo(
+                verdict = DecryptVerdict.CORRUPTED_OR_TRUNCATED,
+                activeKeyLabel = activeLabel,
+                hasArchivedKeyring = hasHistory,
+                detailRu = header.errorMessage ?: "Повреждённый заголовок или неполный файл GCF"
+            )
+        }
+        if (error is KeyStoreUnavailableException || error?.cause is KeyStoreUnavailableException) {
+            return DecryptFailureInfo(
+                verdict = DecryptVerdict.KEYSTORE_ALIAS_LOST,
+                activeKeyLabel = activeLabel,
+                hasArchivedKeyring = hasHistory,
+                detailRu = error?.message ?: "Аппаратный ключ AndroidKeyStore недоступен"
+            )
+        }
+        val activeKeyMissing = (if (profile == VaultProfile.MAIN) activeMainKey else activeDecoyKey) == null
+        val ksKey = getExistingHardwareKeystoreKeyOrNull("Ghost_Vault_${profile.name}")
+        if (activeKeyMissing && ksKey == null) {
+            return DecryptFailureInfo(
+                verdict = DecryptVerdict.KEYSTORE_ALIAS_LOST,
+                activeKeyLabel = activeLabel,
+                hasArchivedKeyring = hasHistory,
+                detailRu = "Нет разблокированного ПИН-ключа и отсутствует системный KeyStore-алиас Ghost_Vault_${profile.name}"
+            )
+        }
+        if (hasHistory) {
+            return DecryptFailureInfo(
+                verdict = DecryptVerdict.WRONG_KEY_TRY_OLD_PIN,
+                activeKeyLabel = activeLabel,
+                hasArchivedKeyring = true,
+                detailRu = "Текущий ключ ($activeLabel) не подошёл. В архиве профиля ${profile.name} есть старые эпохи ПИН-кода — проверьте старый ПИН."
+            )
+        }
+        return DecryptFailureInfo(
+            verdict = DecryptVerdict.WRONG_CONTOUR_OR_KEY,
+            activeKeyLabel = activeLabel,
+            hasArchivedKeyring = false,
+            detailRu = "Файл не открывается текущим ключом ($activeLabel). Если ПИН сбрасывался или файл из другого контура, проверьте диагностику."
+        )
     }
 
     /**
@@ -676,7 +1141,7 @@ object GhostCryptoVault {
         if (!isGcf2File(file)) return null
         val header = GcfChunkedCodec.readHeader(file) ?: return null
         if (header.chunkCount <= 0) return null
-        val candidates = candidateKeysForProfile(profile).ifEmpty { listOf(getActiveVaultKey(context)) }
+        val candidates = candidateKeysForProfile(profile).ifEmpty { listOf(getVaultKeyForProfile(context, profile)) }
         return try {
             java.io.RandomAccessFile(file, "r").use { raf ->
                 for (candidate in candidates) {
@@ -811,7 +1276,7 @@ object GhostCryptoVault {
         if (!file.exists()) {
             throw IOException("Invalid or corrupted GCF file")
         }
-        val candidates = candidateKeysForProfile(profile).ifEmpty { listOf(getActiveVaultKey(context)) }
+        val candidates = candidateKeysForProfile(profile).ifEmpty { listOf(getVaultKeyForProfile(context, profile)) }
         if (isGcf2File(file)) {
             val matchedKey = resolveAuthorizedSameProfileKeyForGcf2(context, file, profile)
                 ?: throw AEADBadTagException(
@@ -936,6 +1401,10 @@ object GhostCryptoVault {
         val candidates = buildList {
             activeMainKey?.let { add(KeySourceKind.ACTIVE_MAIN_PIN to it) }
             activeDecoyKey?.let { add(KeySourceKind.ACTIVE_DECOY_PIN to it) }
+            synchronized(vaultMutex) {
+                unlockedLegacyMainKeys.forEach { add(KeySourceKind.LEGACY_MAIN_PIN to it) }
+                unlockedLegacyDecoyKeys.forEach { add(KeySourceKind.LEGACY_DECOY_PIN to it) }
+            }
             getExistingHardwareKeystoreKeyOrNull("Ghost_Vault_MAIN")?.let {
                 add(KeySourceKind.KEYSTORE_MAIN_FALLBACK to it)
             }
@@ -1099,6 +1568,12 @@ object GhostCryptoVault {
         val matchedKey = when (diag.matchedKeyKind) {
             KeySourceKind.ACTIVE_MAIN_PIN -> activeMainKey
             KeySourceKind.ACTIVE_DECOY_PIN -> activeDecoyKey
+            KeySourceKind.LEGACY_MAIN_PIN -> synchronized(vaultMutex) {
+                unlockedLegacyMainKeys.firstOrNull { keyAuthenticatesFile(sourceEncryptedFile, it) }
+            }
+            KeySourceKind.LEGACY_DECOY_PIN -> synchronized(vaultMutex) {
+                unlockedLegacyDecoyKeys.firstOrNull { keyAuthenticatesFile(sourceEncryptedFile, it) }
+            }
             KeySourceKind.KEYSTORE_MAIN_FALLBACK -> getExistingHardwareKeystoreKeyOrNull("Ghost_Vault_MAIN")
             KeySourceKind.KEYSTORE_DECOY_FALLBACK -> getExistingHardwareKeystoreKeyOrNull("Ghost_Vault_DECOY")
             KeySourceKind.UNKNOWN_OR_CORRUPTED -> null
@@ -1200,8 +1675,14 @@ object GhostCryptoVault {
     private fun shredProfile(context: Context, profile: VaultProfile): Int {
         val salt = File(context.filesDir, profile.saltFile)
         val key = File(context.filesDir, profile.keyFile)
+        val keyringHist = File(context.filesDir, profile.keyringHistoryFileName())
+        val keyringHistTmp = File(context.filesDir, "${profile.keyringHistoryFileName()}.tmp")
         shredFile(salt)
         shredFile(key)
+        shredFile(File(context.filesDir, "${profile.saltFile}.tmp"))
+        shredFile(File(context.filesDir, "${profile.keyFile}.tmp"))
+        shredFile(keyringHist)
+        shredFile(keyringHistTmp)
 
         val files = listVaultFiles(context, profile)
         for (f in files) {
@@ -1219,31 +1700,36 @@ object GhostCryptoVault {
      * Destroys MAIN, DECOY, DURESS keys, RAM-Only shots, Keystore aliases, and disk files.
      */
     fun cryptoShred(context: Context): Int {
-        var count = clearRamShots()
-        activeMainKey = null
-        activeDecoyKey = null
+        synchronized(vaultMutex) {
+            var count = clearRamShots()
+            activeMainKey = null
+            activeDecoyKey = null
+            unlockedLegacyMainKeys.clear()
+            unlockedLegacyDecoyKeys.clear()
+            sessionGenerationCounter.incrementAndGet()
 
-        shredFile(File(context.filesDir, DURESS_SALT_FILE))
-        shredFile(File(context.filesDir, DURESS_KEY_FILE))
-        shredEphemeralShareFiles(context)
-        shredOrphanedVideoTemps(context)
+            shredFile(File(context.filesDir, DURESS_SALT_FILE))
+            shredFile(File(context.filesDir, DURESS_KEY_FILE))
+            shredEphemeralShareFiles(context)
+            shredOrphanedVideoTemps(context)
 
-        for (profile in VaultProfile.values()) {
-            count += shredProfile(context, profile)
-        }
-
-        try {
-            val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
-            val aliases = keyStore.aliases()
-            while (aliases.hasMoreElements()) {
-                val alias = aliases.nextElement()
-                if (alias.startsWith("Ghost_Vault")) {
-                    keyStore.deleteEntry(alias)
-                }
+            for (profile in VaultProfile.values()) {
+                count += shredProfile(context, profile)
             }
-        } catch (_: Exception) {}
 
-        return count
+            try {
+                val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+                val aliases = keyStore.aliases()
+                while (aliases.hasMoreElements()) {
+                    val alias = aliases.nextElement()
+                    if (alias.startsWith("Ghost_Vault")) {
+                        keyStore.deleteEntry(alias)
+                    }
+                }
+            } catch (_: Exception) {}
+
+            return count
+        }
     }
 
     /**
@@ -1279,9 +1765,14 @@ object GhostCryptoVault {
     }
 
     fun lockSession() {
-        activeMainKey = null
-        activeDecoyKey = null
-        activeProfile = VaultProfile.MAIN
+        synchronized(vaultMutex) {
+            activeMainKey = null
+            activeDecoyKey = null
+            unlockedLegacyMainKeys.clear()
+            unlockedLegacyDecoyKeys.clear()
+            activeProfile = VaultProfile.MAIN
+            sessionGenerationCounter.incrementAndGet()
+        }
     }
 
     fun detectMediaExtension(bytes: ByteArray, isVideo: Boolean): String {
@@ -1446,7 +1937,7 @@ object GhostCryptoVault {
             }
         }
 
-        val candidates = candidateKeysForProfile(profile).ifEmpty { listOf(getActiveVaultKey(context)) }
+        val candidates = candidateKeysForProfile(profile).ifEmpty { listOf(getVaultKeyForProfile(context, profile)) }
         var lastException: Exception? = null
         for (candidate in candidates) {
             var headPeek = ByteArray(0)

@@ -34,7 +34,8 @@ object VaultIndexEngine {
         val tags: List<String> = emptyList(),
         val note: String = "",
         val expiresAtMs: Long = 0L,
-        val updatedAtMs: Long = 0L
+        val updatedAtMs: Long = 0L,
+        val matchedKeyHint: String = ""
     ) {
         fun hasTtl(): Boolean = expiresAtMs > 0L
 
@@ -70,22 +71,22 @@ object VaultIndexEngine {
         if (!file.exists() || file.length() < GcfChunkedCodec.HEADER_SIZE) {
             return emptyMap()
         }
-        return try {
-            val prevProfile = GhostCryptoVault.activeProfile
-            val bytes = try {
-                GhostCryptoVault.activeProfile = profile
-                GcfChunkedCodec.decryptToBytes(file, GhostCryptoVault.getActiveVaultKey(context))
-            } finally {
-                GhostCryptoVault.activeProfile = prevProfile
-            }
-            try {
-                parseIndexJson(String(bytes, Charsets.UTF_8))
-            } finally {
-                Arrays.fill(bytes, 0.toByte())
-            }
-        } catch (_: Exception) {
-            emptyMap()
+        val candidates = GhostCryptoVault.candidateKeysForProfile(profile).ifEmpty {
+            listOf(GhostCryptoVault.getVaultKeyForProfile(context, profile))
         }
+        for (key in candidates) {
+            try {
+                val bytes = GcfChunkedCodec.decryptToBytes(file, key)
+                return try {
+                    parseIndexJson(String(bytes, Charsets.UTF_8))
+                } finally {
+                    Arrays.fill(bytes, 0.toByte())
+                }
+            } catch (_: Exception) {
+                // try next same-profile key (e.g., pre-PIN KeyStore fallback)
+            }
+        }
+        return emptyMap()
     }
 
     @Synchronized
@@ -97,16 +98,13 @@ object VaultIndexEngine {
         val file = getIndexFile(context, profile)
         val jsonStr = serializeIndexJson(entries)
         val bytes = jsonStr.toByteArray(Charsets.UTF_8)
-        val prevProfile = GhostCryptoVault.activeProfile
         try {
-            GhostCryptoVault.activeProfile = profile
             GcfChunkedCodec.encryptBytesAtomically(
                 plainBytes = bytes,
                 targetFile = file,
-                key = GhostCryptoVault.getActiveVaultKey(context)
+                key = GhostCryptoVault.getVaultKeyForProfile(context, profile)
             )
         } finally {
-            GhostCryptoVault.activeProfile = prevProfile
             Arrays.fill(bytes, 0.toByte())
         }
     }
@@ -137,7 +135,7 @@ object VaultIndexEngine {
             note = cleanNote,
             updatedAtMs = nowMs
         )
-        if (updated.tags.isEmpty() && updated.note.isEmpty() && updated.expiresAtMs <= 0L) {
+        if (updated.tags.isEmpty() && updated.note.isEmpty() && updated.expiresAtMs <= 0L && updated.matchedKeyHint.isEmpty()) {
             map.remove(fileName)
         } else {
             map[fileName] = updated
@@ -161,7 +159,32 @@ object VaultIndexEngine {
             expiresAtMs = expiresAt,
             updatedAtMs = nowMs
         )
-        if (updated.tags.isEmpty() && updated.note.isEmpty() && updated.expiresAtMs <= 0L) {
+        if (updated.tags.isEmpty() && updated.note.isEmpty() && updated.expiresAtMs <= 0L && updated.matchedKeyHint.isEmpty()) {
+            map.remove(fileName)
+        } else {
+            map[fileName] = updated
+        }
+        saveIndex(context, profile, map)
+        return updated
+    }
+
+    @Synchronized
+    fun setMatchedKeyHint(
+        context: Context,
+        profile: GhostCryptoVault.VaultProfile = GhostCryptoVault.activeProfile,
+        fileName: String,
+        matchedKeyHint: String,
+        nowMs: Long = System.currentTimeMillis()
+    ): VaultItemMeta {
+        val map = loadIndex(context, profile).toMutableMap()
+        val prev = map[fileName] ?: VaultItemMeta(fileName = fileName)
+        val cleanHint = matchedKeyHint.trim().take(120)
+        if (prev.matchedKeyHint == cleanHint) return prev
+        val updated = prev.copy(
+            matchedKeyHint = cleanHint,
+            updatedAtMs = nowMs
+        )
+        if (updated.tags.isEmpty() && updated.note.isEmpty() && updated.expiresAtMs <= 0L && updated.matchedKeyHint.isEmpty()) {
             map.remove(fileName)
         } else {
             map[fileName] = updated
@@ -259,6 +282,9 @@ object VaultIndexEngine {
                 put("note", item.note)
                 put("expires_at_ms", item.expiresAtMs)
                 put("updated_at_ms", item.updatedAtMs)
+                if (item.matchedKeyHint.isNotEmpty()) {
+                    put("matched_key_hint", item.matchedKeyHint)
+                }
                 put("tags", JSONArray().apply {
                     item.tags.forEach { put(it) }
                 })
@@ -292,7 +318,8 @@ object VaultIndexEngine {
                 tags = tags,
                 note = obj.optString("note", ""),
                 expiresAtMs = obj.optLong("expires_at_ms", 0L),
-                updatedAtMs = obj.optLong("updated_at_ms", 0L)
+                updatedAtMs = obj.optLong("updated_at_ms", 0L),
+                matchedKeyHint = obj.optString("matched_key_hint", "")
             )
         }
         return result

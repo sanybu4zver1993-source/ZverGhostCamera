@@ -14,9 +14,11 @@
 }
 -dontwarn com.google.mlkit.**
 
-# Media3 Common (SonicAudioProcessor WSOLA)
+# Media3 (ExoPlayer, PlayerView, SonicAudioProcessor WSOLA)
 -keep class androidx.media3.common.audio.SonicAudioProcessor { *; }
 -keep class androidx.media3.common.audio.Sonic { *; }
+-keep class androidx.media3.exoplayer.** { *; }
+-keep class androidx.media3.ui.PlayerView { *; }
 -dontwarn androidx.media3.**
 
 # RootBeer JNI

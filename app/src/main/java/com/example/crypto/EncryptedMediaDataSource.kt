@@ -1,16 +1,26 @@
 package com.example.crypto
 
 import android.media.MediaDataSource
+import android.net.Uri
+import androidx.annotation.OptIn
+import androidx.media3.common.C
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.BaseDataSource
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DataSourceException
+import androidx.media3.datasource.DataSpec
 import java.io.File
 import java.io.IOException
 import java.io.RandomAccessFile
 import java.util.Arrays
+import java.util.LinkedHashMap
 import javax.crypto.SecretKey
 
 /**
  * EncryptedMediaDataSource:
- * Streams encrypted GCF2 video directly into android.media.MediaPlayer / MediaMetadataRetriever
- * with O(1) seek and < 600 KB RAM footprint (caches at most 2 decrypted chunks, zeroed on close).
+ * Streams encrypted GCF2 video directly into Media3 ExoPlayer / MediaMetadataRetriever
+ * with O(1) seek and bounded <= 1 MB RAM footprint (4-chunk LRU cache, zeroed on eviction & close).
  */
 class EncryptedMediaDataSource(
     file: File,
@@ -22,14 +32,22 @@ class EncryptedMediaDataSource(
     private val raf: RandomAccessFile = RandomAccessFile(file, "r")
     private val lock = Any()
 
-    private var slot0Idx: Int = -1
-    private var slot0Data: ByteArray? = null
-    private var slot1Idx: Int = -1
-    private var slot1Data: ByteArray? = null
-    private var lastUsedSlot: Int = 1
+    private val lruChunks = object : LinkedHashMap<Int, ByteArray>(MAX_CACHED_CHUNKS + 1, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Int, ByteArray>?): Boolean {
+            if (size > MAX_CACHED_CHUNKS) {
+                eldest?.value?.let { Arrays.fill(it, 0.toByte()) }
+                return true
+            }
+            return false
+        }
+    }
 
     @Volatile
     private var closed: Boolean = false
+
+    fun isClosed(): Boolean = closed
+
+    fun cachedChunkCount(): Int = synchronized(lock) { lruChunks.size }
 
     override fun getSize(): Long = header.totalPlainSize
 
@@ -64,27 +82,9 @@ class EncryptedMediaDataSource(
     }
 
     private fun getOrLoadChunkLocked(chunkIdx: Int): ByteArray {
-        if (slot0Idx == chunkIdx && slot0Data != null) {
-            lastUsedSlot = 0
-            return slot0Data!!
-        }
-        if (slot1Idx == chunkIdx && slot1Data != null) {
-            lastUsedSlot = 1
-            return slot1Data!!
-        }
-
+        lruChunks[chunkIdx]?.let { return it }
         val fresh = GcfChunkedCodec.decryptChunk(raf, header, chunkIdx, key)
-        if (lastUsedSlot == 0) {
-            slot1Data?.let { Arrays.fill(it, 0.toByte()) }
-            slot1Data = fresh
-            slot1Idx = chunkIdx
-            lastUsedSlot = 1
-        } else {
-            slot0Data?.let { Arrays.fill(it, 0.toByte()) }
-            slot0Data = fresh
-            slot0Idx = chunkIdx
-            lastUsedSlot = 0
-        }
+        lruChunks[chunkIdx] = fresh
         return fresh
     }
 
@@ -92,15 +92,84 @@ class EncryptedMediaDataSource(
         synchronized(lock) {
             if (closed) return
             closed = true
-            slot0Data?.let { Arrays.fill(it, 0.toByte()) }
-            slot1Data?.let { Arrays.fill(it, 0.toByte()) }
-            slot0Data = null
-            slot1Data = null
-            slot0Idx = -1
-            slot1Idx = -1
+            lruChunks.values.forEach { Arrays.fill(it, 0.toByte()) }
+            lruChunks.clear()
             try {
                 raf.close()
             } catch (_: Exception) {}
         }
+    }
+
+    companion object {
+        const val MAX_CACHED_CHUNKS = 4 // ~1 MB RAM for 256 KB GCF2 chunks
+    }
+}
+
+/**
+ * Non-owning Media3 BaseDataSource wrapper over [EncryptedMediaDataSource].
+ * ExoPlayer opens/closes DataSource instances repeatedly during MP4 moov seeks; the caller's
+ * lifecycle owns [EncryptedMediaDataSource.close] so cached keys & RAF stay valid across seeks
+ * and are wiped cleanly on exit.
+ */
+@OptIn(UnstableApi::class)
+class Gcf2Media3DataSource(
+    private val encryptedSource: EncryptedMediaDataSource
+) : BaseDataSource(/* isNetwork = */ false) {
+
+    private var uri: Uri? = null
+    private var readPosition: Long = 0L
+    private var bytesRemaining: Long = 0L
+    private var opened: Boolean = false
+
+    override fun open(dataSpec: DataSpec): Long {
+        if (encryptedSource.isClosed()) {
+            throw IOException("GCF2 encrypted source is already closed")
+        }
+        uri = dataSpec.uri
+        transferInitializing(dataSpec)
+        val totalSize = encryptedSource.size
+        if (dataSpec.position < 0L || dataSpec.position > totalSize) {
+            throw DataSourceException(PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE)
+        }
+        readPosition = dataSpec.position
+        bytesRemaining = if (dataSpec.length != C.LENGTH_UNSET.toLong()) {
+            minOf(dataSpec.length, totalSize - readPosition)
+        } else {
+            totalSize - readPosition
+        }
+        if (bytesRemaining < 0L) {
+            throw DataSourceException(PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE)
+        }
+        opened = true
+        transferStarted(dataSpec)
+        return bytesRemaining
+    }
+
+    override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+        if (length == 0) return 0
+        if (bytesRemaining == 0L || encryptedSource.isClosed()) return C.RESULT_END_OF_INPUT
+        val toRead = minOf(length.toLong(), bytesRemaining).toInt()
+        val read = encryptedSource.readAt(readPosition, buffer, offset, toRead)
+        if (read <= 0) {
+            return C.RESULT_END_OF_INPUT
+        }
+        readPosition += read
+        bytesRemaining -= read
+        bytesTransferred(read)
+        return read
+    }
+
+    override fun getUri(): Uri? = uri
+
+    override fun close() {
+        uri = null
+        if (opened) {
+            opened = false
+            transferEnded()
+        }
+    }
+
+    class Factory(private val encryptedSource: EncryptedMediaDataSource) : DataSource.Factory {
+        override fun createDataSource(): DataSource = Gcf2Media3DataSource(encryptedSource)
     }
 }

@@ -368,3 +368,25 @@
 - **Локальные тесты:** `gradle :app:testDebugUnitTest --offline --console=plain` -> **BUILD SUCCESSFUL in 1m 51s**, **129/129 PASS** (`0 failures, 0 errors, 0 skipped` по **27** тестовым классам, включая `Stage1PartAAndByokTest` 6/6, `PartAAiSpeedAndMalyupusikiTest` 3/3, `PartBAndColdStartTest` 8/8, `PartBObscuraAndVaultTest` 7/7, `PartCHardeningAndFeaturesTest` 5/5, `PartDByokSymbiosisHalTest` 5/5, `PartDDeepSeekAndVikaMoodTest` 5/5, `PartEOpsecAndSecretSplitTest` 4/4, `PartGPolishAndLogFixesTest` 7/7, `PartHVideoAndPolishTest` 4/4).
 - **Сборка:** `compile_applet` -> **Build succeeded - the applet is compiled**.
 - **На физическом устройстве Redmi 13C (`23108RN04Y`, Android 15):** реальное декодирование видеороликов через `MediaMetadataRetriever` на железе MT6769Z, живой захват превью в режиме `VIDEO`, скорость и ответы Gemini API (`thinkingBudget` / `503` фолбэк), а также проверка исторических записей/скриншотов/видео с устройства — `UNVERIFIED`.
+
+---
+
+## 2026-11-29 — Часть И (Искоренение рассинхрона ключей Сейфа + Полноэкранный Media3 ExoPlayer для видео)
+
+### 1. Реализованные изменения
+- **Единый контур ключей и неразрушающее восстановление старых эпох (`GhostCryptoVault.kt`, `VaultIndexEngine.kt`, `CaptureManager.kt`, `ExternalBridgeActivity.kt`, `GhostCameraScreen.kt`, `GhostVaultDialog.kt`):**
+  - В `GhostCryptoVault.kt` добавлены `vaultMutex`, атомарная запись соли/ключей (`writeBytesAtomically`: `.tmp` + `fd.sync()` + `renameTo`), архивирование прошлых эпох при смене/переустановке PIN в `keyring_history_<profile>.dat` (до `24` эпох), смена PIN с сохранением активного DEK (`changePinAuthorized`), защита alias `AndroidKeyStore` от перезаписи при сбое (`KeyStoreUnavailableException`) и сессионный снимок ключа `CaptureKeySnapshot` + `sessionGenerationCounter`.
+  - В `GhostCryptoVault.kt` реализованы `probeLegacyPinForProfile` (проверка прежнего PIN строго внутри своего контура `MAIN` / `DECOY` с кэшем только в ОЗУ до `lockSession()`), `classifyDecryptFailure` (`DecryptVerdict`), `getVaultKeyForProfile` и `resolveAuthorizedSameProfileKeyForGcf2`; строгий `decryptToRam` по-прежнему бросает `AEADBadTagException` на чужом ключе, а изоляция `MAIN` vs `DECOY` в `decryptToRamAuthorized` / `openGcf2DataSourceAuthorized` сохранена.
+  - В `VaultIndexEngine.kt` убрана временная мутация глобального `GhostCryptoVault.activeProfile` при чтении/записи индекса другого профиля и добавлено поле `matchedKeyHint` (`setMatchedKeyHint`).
+  - В `CaptureManager.kt` и `GhostCameraScreen.kt` (HAL-видео, Visor-видео, TimeLapse, фото, мульти-кадровый и фокус-брекетинг, `ON_STOP` / StorageWatchdog) ключ и профиль фиксируются в начале съёмки через `CaptureKeySnapshot`; в `ExternalBridgeActivity.kt` загрузка миниатюры переведена на `decryptToRamAuthorized`.
+  - В `GhostVaultDialog.kt` добавлена прокручиваемая карточка ошибки с `DecryptVerdict` и встроенным блоком **"🔑 ПОПРОБОВАТЬ СТАРЫЙ ПИН"** (`vault_legacy_pin_input`, `vault_legacy_pin_probe_btn`) с мгновенным переоткрытием файла при совпадении ключа.
+- **Полноэкранный Media3 ExoPlayer и сворачиваемая панель голоса (`libs.versions.toml`, `app/build.gradle.kts`, `proguard-rules.pro`, `EncryptedMediaDataSource.kt`, `VaultVideoPlayer.kt`, `GhostVaultDialog.kt`):**
+  - Подключены `androidx-media3-exoplayer` и `androidx-media3-ui` (`1.5.1`) с R8-правилами сохранения `PlayerView` и `ExoPlayer`.
+  - `EncryptedMediaDataSource` обновлён до 4-чанкового LRU-кэша (~1 МБ ОЗУ) с обнулением при вытеснении/закрытии и невладеющей обёрткой `Gcf2Media3DataSource` для многократных `open`/`close` при поиске атомов MP4 `moov`.
+  - Создан `VaultVideoPlayer.kt`: единый плеер Media3 `ExoPlayer` + `PlayerView(RESIZE_MODE_FIT / ZOOM)`, `DefaultRenderersFactory.setEnableDecoderFallback(true)`, `FLAG_SECURE` + `SurfaceView.setSecure`, кнопка `НА ВЕСЬ ЭКРАН` (`vault_video_fullscreen_btn`), edge-to-edge `VaultFullscreenVideoDialog` с автоповоротом под размер видео и возвратом исходной ориентации, свайпом вниз для закрытия (отдельно от ползунка перемотки), `BackHandler` и кнопкой `ГОЛОС` (`vault_video_voice_toggle_btn`) для сворачивания панели `OfflineVoiceChanger`.
+
+### 2. Верификация Части И
+- **Сборка:** `compile_applet` -> **Build succeeded - the applet is compiled** (API 35, Media3 1.5.1).
+- **Локальные тесты:** `gradle :app:testDebugUnitTest --offline --console=plain` -> **BUILD SUCCESSFUL in 2m 28s**, **137/137 PASS** (`0 failures, 0 errors, 0 skipped` по **28** тестовым классам, включая `PartIVaultKeyAndPlayerTest`: **8/8 PASS** — проверка архивирования эпох и `probeLegacyPinForProfile`, `changePinAuthorized`, изоляция `VaultIndexEngine`, инвалидация `CaptureKeySnapshot`, `classifyDecryptFailure`, 4-чанковый LRU `EncryptedMediaDataSource` + `Gcf2Media3DataSource`, Robolectric Compose UI-тесты `GhostVaultDialog` и `VaultVideoPlayer` на ширине `360dp`).
+- **На физическом устройстве Redmi 13C (`23108RN04Y`, Android 15):** живое воспроизведение Media3 `ExoPlayer` поверх `GCF2`/MP4, автоповорот полноэкранного плеера и проверка реальных исторических `.gcf` файлов на устройстве — `UNVERIFIED` до живого теста на смартфоне.
+

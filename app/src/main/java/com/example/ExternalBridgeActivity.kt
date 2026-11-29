@@ -1063,7 +1063,7 @@ private fun BridgeEntryThumbnail(item: BridgeVaultEntry) {
         val bmp = withContext(Dispatchers.IO) {
             try {
                 val bytes = when {
-                    item.diskFile != null -> GhostCryptoVault.decryptToRam(context, item.diskFile)
+                    item.diskFile != null -> GhostCryptoVault.decryptToRamAuthorized(context, item.diskFile)
                     item.ramShotId != null -> GhostCryptoVault.getRamShotBytes(item.ramShotId)
                     else -> null
                 } ?: return@withContext null

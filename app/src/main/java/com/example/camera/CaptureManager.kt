@@ -215,6 +215,7 @@ class CaptureManager(
         }
         val antiPrnu = ZverPrefs.isAntiPrnuEnabled(appContext)
         val ramOnly = ZverPrefs.isRamOnlyMode(appContext)
+        val keySnapshot = if (ramOnly) null else GhostCryptoVault.captureKeySnapshot(appContext)
         val smartCompression = ZverPrefs.isSmartCompressionEnabled(appContext)
         val effectiveIq = if (forceDocumentBw || visorMode != VisorMode.NORMAL) {
             PhotoIqEngine.PhotoIqProfile.OFF
@@ -246,7 +247,8 @@ class CaptureManager(
                             strippedCount = 1,
                             startTime = startTime,
                             audit = proc.audit,
-                            iqTag = "ВИЗОР:${visorMode.badgeRu}"
+                            iqTag = "ВИЗОР:${visorMode.badgeRu}",
+                            keySnapshot = keySnapshot
                         )
                     }
                 } finally {
@@ -334,7 +336,8 @@ class CaptureManager(
                     audit = audit,
                     iqTag = iqTag,
                     captureRawMs = captureRawMs,
-                    processEncodeMs = processEncodeMs
+                    processEncodeMs = processEncodeMs,
+                    keySnapshot = keySnapshot
                 )
             }
         } finally {
@@ -357,6 +360,7 @@ class CaptureManager(
         val preset = ZverPrefs.getCompressionPreset(appContext)
         val antiPrnu = ZverPrefs.isAntiPrnuEnabled(appContext)
         val ramOnly = ZverPrefs.isRamOnlyMode(appContext)
+        val keySnapshot = if (ramOnly) null else GhostCryptoVault.captureKeySnapshot(appContext)
         var cleanBytes: ByteArray? = null
         try {
             withContext(Dispatchers.IO) {
@@ -373,7 +377,8 @@ class CaptureManager(
                     strippedCount = 1,
                     startTime = startTime,
                     audit = proc.audit,
-                    iqTag = iqTag
+                    iqTag = iqTag,
+                    keySnapshot = keySnapshot
                 )
             }
         } finally {
@@ -404,6 +409,7 @@ class CaptureManager(
         val preset = ZverPrefs.getCompressionPreset(appContext)
         val antiPrnu = ZverPrefs.isAntiPrnuEnabled(appContext)
         val ramOnly = ZverPrefs.isRamOnlyMode(appContext)
+        val keySnapshot = if (ramOnly) null else GhostCryptoVault.captureKeySnapshot(appContext)
         val effectiveZoomIq = if (ZverPrefs.isZoomIqEnabled(appContext) && zoomRatio >= 1.8f) zoomRatio else 1.0f
         val effectiveIq = photoIqOverride ?: ZverPrefs.getPhotoIqProfile(appContext)
 
@@ -496,7 +502,8 @@ class CaptureManager(
                     strippedCount = targetFrames,
                     startTime = startTime,
                     audit = processed.audit,
-                    iqTag = iqTag
+                    iqTag = iqTag,
+                    keySnapshot = keySnapshot
                 )
                 StackCaptureResult(
                     captureResult = capRes,
@@ -536,6 +543,7 @@ class CaptureManager(
         val preset = ZverPrefs.getCompressionPreset(appContext)
         val antiPrnu = ZverPrefs.isAntiPrnuEnabled(appContext)
         val ramOnly = ZverPrefs.isRamOnlyMode(appContext)
+        val keySnapshot = if (ramOnly) null else GhostCryptoVault.captureKeySnapshot(appContext)
         val effectiveZoomIq = if (ZverPrefs.isZoomIqEnabled(appContext) && zoomRatio >= 1.8f) zoomRatio else 1.0f
 
         val diopterRatios = FocusStackEngine.buildDiopterSteps(steps)
@@ -633,7 +641,8 @@ class CaptureManager(
                     audit = proc.audit,
                     iqTag = tag,
                     captureRawMs = captureRawMs,
-                    processEncodeMs = processEncodeMs
+                    processEncodeMs = processEncodeMs,
+                    keySnapshot = keySnapshot
                 )
                 FocusBracketCaptureResult(captureResult = capRes, stackOutput = fused)
             }
@@ -687,7 +696,8 @@ class CaptureManager(
         audit: ExifStripper.AuditReport,
         iqTag: String,
         captureRawMs: Long = 0L,
-        processEncodeMs: Long = 0L
+        processEncodeMs: Long = 0L,
+        keySnapshot: GhostCryptoVault.CaptureKeySnapshot? = null
     ): CaptureResult {
         return if (ramOnly) {
             val t0 = System.currentTimeMillis()
@@ -714,9 +724,12 @@ class CaptureManager(
             )
         } else {
             val encStart = System.currentTimeMillis()
+            val snap = keySnapshot ?: GhostCryptoVault.captureKeySnapshot(appContext)
             val targetFile = try {
-                GhostCryptoVault.writeEncryptedAtomically(
-                    appContext,
+                GhostCryptoVault.writeEncryptedAtomicallyWithKey(
+                    context = appContext,
+                    explicitKey = snap.key,
+                    explicitProfile = snap.profile,
                     prefix = GhostCryptoVault.MEDIA_PHOTO
                 ) { stream ->
                     stream.write(payload)
@@ -727,7 +740,7 @@ class CaptureManager(
             val vaultEncryptMs = (System.currentTimeMillis() - encStart).coerceAtLeast(0L)
 
             val monoStart = System.currentTimeMillis()
-            val volume = if (GhostCryptoVault.activeProfile == GhostCryptoVault.VaultProfile.MAIN) {
+            val volume = if (snap.profile == GhostCryptoVault.VaultProfile.MAIN) {
                 MonoVaultEngine.VolumeType.MASTER
             } else {
                 MonoVaultEngine.VolumeType.DECOY
