@@ -194,7 +194,6 @@ object ZverBackupEngine {
                 Arrays.fill(manifestJson, 0.toByte())
             }
 
-            val vaultKey = GhostCryptoVault.getActiveVaultKey(context)
             files.forEachIndexed { index, file ->
                 onProgress?.invoke(index + 1, files.size)
                 val isVideo = GhostCryptoVault.isVideoFile(file)
@@ -202,6 +201,8 @@ object ZverBackupEngine {
                 if (GhostCryptoVault.isGcf2File(file)) {
                     val gcf2Header = GcfChunkedCodec.readHeader(file)
                         ?: throw IOException("Повреждён GCF2: ${file.name}")
+                    val resolvedKey = GhostCryptoVault.resolveAuthorizedSameProfileKeyForGcf2(context, file, profile)
+                        ?: throw javax.crypto.AEADBadTagException("Не найден ключ для ${file.name}")
                     val entryMetaBytes = JSONObject().apply {
                         put("name", file.name)
                         put("last_modified_ms", file.lastModified())
@@ -216,7 +217,7 @@ object ZverBackupEngine {
 
                     RandomAccessFile(file, "r").use { raf ->
                         for (c in 0 until gcf2Header.chunkCount) {
-                            val plainChunk = GcfChunkedCodec.decryptChunk(raf, gcf2Header, c, vaultKey)
+                            val plainChunk = GcfChunkedCodec.decryptChunk(raf, gcf2Header, c, resolvedKey)
                             try {
                                 writtenArchiveBytes += writeEncryptedFrame(
                                     dos, headerBytes, FRAME_ENTRY_CHUNK, frameSeq++, backupKey, plainChunk, plainChunk.size
@@ -228,7 +229,7 @@ object ZverBackupEngine {
                         }
                     }
                 } else {
-                    val plain = GhostCryptoVault.decryptToRam(context, file)
+                    val plain = GhostCryptoVault.decryptToRamAuthorized(context, file, profile)
                     try {
                         val entryMetaBytes = JSONObject().apply {
                             put("name", file.name)

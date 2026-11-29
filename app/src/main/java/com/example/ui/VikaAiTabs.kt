@@ -2,6 +2,7 @@ package com.example.ui
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.media.MediaMetadataRetriever
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -9,6 +10,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -35,14 +37,19 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.assist.ByokManager
 import com.example.assist.GeminiByokClient
+import com.example.camera.VideoKeyframeExtractor
 import com.example.privacy.LocalSymbiosisCvEngine
 import com.example.security.SecureClipboard
 import com.example.security.VaultAnalytics
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.max
+import kotlin.math.roundToInt
 
 private val TabCard = Color(0xFF10171E)
 private val TabBorder = Color(0xFF20303D)
@@ -96,44 +103,52 @@ internal fun ColumnScope.VikaTasksTabContent(
     onExecuteTask: (userTask: String, includeImage: Boolean, includeAnalytics: Boolean, forceLocalOnly: Boolean, systemOverride: String?) -> Unit,
     onStatusMessage: (String) -> Unit
 ) {
+    val chatListState = rememberLazyListState()
+    LaunchedEffect(chatFeed.firstOrNull()?.id, isGenerating) {
+        if (chatFeed.isNotEmpty() || isGenerating) {
+            chatListState.animateScrollToItem(0)
+        }
+    }
+
     if (!hasKey || !isOnlineNow) {
-        Column(
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(TabCard, RoundedCornerShape(12.dp))
-                .border(1.dp, TabAmber.copy(alpha = 0.55f), RoundedCornerShape(12.dp))
-                .padding(10.dp)
+                .background(TabCard, RoundedCornerShape(10.dp))
+                .border(1.dp, TabAmber.copy(alpha = 0.55f), RoundedCornerShape(10.dp))
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                text = if (!isOnlineNow) "🔴 ОФЛАЙН -> РАБОТАЮТ 6 МАЛИПУСИКОВ" else "⚡ КЛЮЧ НЕ ЗАДАН (ОФЛАЙН-МАЛИПУСИКИ АКТИВНЫ)",
-                color = TabAmber,
-                fontFamily = FontFamily.Monospace,
-                fontWeight = FontWeight.Bold,
-                fontSize = 11.sp
-            )
-            Spacer(modifier = Modifier.height(3.dp))
-            Text(
-                text = if (!isOnlineNow) {
-                    "Интернета нет — жми «⚡ Малипусики Офлайн» или любой чип: 6 локальных нейросетей разберут кадр или видео без сети."
-                } else {
-                    "Можно сразу гонять 6 локальных нейросетей офлайн или вставить свой ключ во вкладке «🔑 Ключи»."
-                },
-                color = Color.White,
-                fontSize = 10.sp
-            )
+            Column(modifier = Modifier.weight(1f).padding(end = 6.dp)) {
+                Text(
+                    text = if (!isOnlineNow) "🔴 ОФЛАЙН • 6 МАЛИПУСИКОВ ГОТОВЫ" else "⚡ ОФЛАЙН-МАЛИПУСИКИ АКТИВНЫ",
+                    color = TabAmber,
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 10.sp
+                )
+                Text(
+                    text = if (!isOnlineNow) "Сеть не нужна — жми чип снизу" else "Работают без ключа; ключ — для облака",
+                    color = Color.White,
+                    fontSize = 9.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
             if (!hasKey) {
-                Spacer(modifier = Modifier.height(6.dp))
                 Button(
                     onClick = onSwitchToKeysTab,
                     colors = ButtonDefaults.buttonColors(containerColor = TabCyan),
                     shape = RoundedCornerShape(8.dp),
-                    modifier = Modifier.fillMaxWidth().height(40.dp)
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                    modifier = Modifier.height(34.dp)
                 ) {
-                    Text("ВСТАВИТЬ СВОЙ КЛЮЧ", color = Color.Black, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 10.sp)
+                    Text("🔑 КЛЮЧ", color = Color.Black, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 10.sp)
                 }
             }
         }
-        Spacer(modifier = Modifier.height(8.dp))
+        Spacer(modifier = Modifier.height(6.dp))
     }
 
     if (externalVideoFile != null) {
@@ -143,16 +158,19 @@ internal fun ColumnScope.VikaTasksTabContent(
             onFrameModeChange = onFrameModeChange,
             onVideoCropToggle = onVideoCropToggle
         )
-        Spacer(modifier = Modifier.height(8.dp))
+        Spacer(modifier = Modifier.height(6.dp))
     } else if (hasMediaSource) {
         VikaPhotoModeSelectorRow(
             frameMode = frameMode,
             onFrameModeChange = onFrameModeChange
         )
-        Spacer(modifier = Modifier.height(8.dp))
+        Spacer(modifier = Modifier.height(6.dp))
     }
 
-    if (frameMode != AiFrameMode.TEXT_ONLY && externalVideoFile == null && hasMediaSource) {
+    if (frameMode != AiFrameMode.TEXT_ONLY && externalVideoFile != null) {
+        VikaVideoPreviewBar(externalVideoFile = externalVideoFile)
+        Spacer(modifier = Modifier.height(6.dp))
+    } else if (frameMode != AiFrameMode.TEXT_ONLY && externalVideoFile == null && hasMediaSource) {
         VikaFramePreviewBar(
             externalBitmap = externalBitmap,
             stagedPreview = stagedPreview,
@@ -161,15 +179,15 @@ internal fun ColumnScope.VikaTasksTabContent(
             onClearPreview = onClearStagedPreview,
             onCapturePreview = onCapturePreview
         )
-        Spacer(modifier = Modifier.height(8.dp))
+        Spacer(modifier = Modifier.height(6.dp))
     }
 
     FlowRow(
         modifier = Modifier
             .fillMaxWidth()
             .testTag("vika_quick_tasks_flow"),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp)
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+        verticalArrangement = Arrangement.spacedBy(5.dp)
     ) {
         VikaQuickTaskChip("⚡ Малипусики Офлайн") {
             onExecuteTask("Полный локальный разбор малипусиками", true, false, true, null)
@@ -194,30 +212,66 @@ internal fun ColumnScope.VikaTasksTabContent(
         }
     }
 
-    Spacer(modifier = Modifier.height(8.dp))
+    Spacer(modifier = Modifier.height(6.dp))
 
     LazyColumn(
+        state = chatListState,
         modifier = Modifier
             .weight(1f)
+            .heightIn(min = 140.dp)
             .fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        if (chatFeed.isEmpty()) {
+        if (isGenerating) {
+            item(key = "vika_generating_banner") {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(TabCard, RoundedCornerShape(10.dp))
+                        .border(1.dp, TabCyan.copy(alpha = 0.6f), RoundedCornerShape(10.dp))
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    CircularProgressIndicator(color = TabCyan, strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
+                    Text(
+                        text = "⚡ Обрабатываю кадр и формирую ответ...",
+                        color = TabCyan,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 10.sp
+                    )
+                }
+            }
+        }
+        if (chatFeed.isEmpty() && !isGenerating) {
             item {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(vertical = 20.dp),
+                        .padding(vertical = 12.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    Icon(Icons.Default.Psychology, contentDescription = "Вика", tint = TabCyan.copy(alpha = 0.7f), modifier = Modifier.size(44.dp))
-                    Spacer(modifier = Modifier.height(8.dp))
+                    Icon(Icons.Default.Psychology, contentDescription = "Вика", tint = TabCyan.copy(alpha = 0.7f), modifier = Modifier.size(36.dp))
+                    Spacer(modifier = Modifier.height(6.dp))
+                    val hintText = if (externalVideoFile != null) {
+                        "Режим разбора видео:\n" +
+                            "• «🎬 ВИДЕО (≤2м / 5к)» -> достаёт до 5 ключевых кадров по всему ролику (0-EXIF WebP)\n" +
+                            "• «🎯 +КРОП» -> добавляет крупный кроп цели на самом резком кадре\n" +
+                            "• «💬 ТЕКСТ» -> ответ только по вопросу без передачи видеокадров\n" +
+                            "• Нет сети или сдох лимит -> авто-подхват 6 локальных малипусиков по всем таймкодам!"
+                    } else {
+                        "Выбери режим сверху:\n" +
+                            "• «🖼️ ВСЯ» -> чистый полный кадр только в облако\n" +
+                            "• «🎯 +КРОП» -> локальный поиск цели (кроп + теги) + облако\n" +
+                            "• «✂️ БЕЗ ФОНА» -> размывает фон на устройстве перед отправкой\n" +
+                            "• Нет сети или сдох лимит -> авто-подхват 6 локальных малипусиков!"
+                    }
                     Text(
-                        text = "Выбери режим сверху:\n• «🖼️ ВСЯ» -> чистый полный кадр только в облако\n• «🎯 +КРОП» -> локальный поиск цели (кроп + теги) + облако\n• «✂️ БЕЗ ФОНА» -> размывает фон на устройстве перед отправкой\n• Нет сети или сдох лимит -> авто-подхват 6 локальных малипусиков!",
+                        text = hintText,
                         color = TabMuted,
                         fontFamily = FontFamily.Monospace,
                         fontSize = 10.sp,
-                        lineHeight = 15.sp
+                        lineHeight = 14.sp
                     )
                 }
             }
@@ -458,6 +512,139 @@ private fun VikaFramePreviewBar(
 }
 
 @Composable
+private fun VikaVideoPreviewBar(externalVideoFile: File) {
+    var thumbBmp by remember(externalVideoFile) { mutableStateOf<Bitmap?>(null) }
+    var durationSec by remember(externalVideoFile) { mutableStateOf<Int?>(null) }
+    var resolutionText by remember(externalVideoFile) { mutableStateOf<String?>(null) }
+
+    DisposableEffect(externalVideoFile) {
+        onDispose {
+            thumbBmp?.let { if (!it.isRecycled) it.recycle() }
+        }
+    }
+
+    LaunchedEffect(externalVideoFile) {
+        val probed = withContext(Dispatchers.IO) {
+            val retriever = MediaMetadataRetriever()
+            var bmp: Bitmap? = null
+            var sec: Int? = null
+            var res: String? = null
+            try {
+                retriever.setDataSource(externalVideoFile.absolutePath)
+                val durMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()
+                if (durMs != null && durMs > 0L) {
+                    sec = (durMs / 1000L).toInt().coerceAtLeast(1)
+                }
+                val vw = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull()
+                val vh = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull()
+                if (vw != null && vh != null && vw > 0 && vh > 0) {
+                    res = "${vw}x${vh}"
+                }
+                val probeTsUs = ((durMs ?: 1000L) * 200L).coerceAtLeast(0L)
+                val raw = try {
+                    retriever.getFrameAtTime(probeTsUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                        ?: retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                } catch (_: Exception) {
+                    null
+                }
+                if (raw != null) {
+                    val curMax = max(raw.width, raw.height)
+                    bmp = if (curMax > 256) {
+                        val ratio = 256f / curMax.toFloat()
+                        val nw = (raw.width * ratio).roundToInt().coerceAtLeast(1)
+                        val nh = (raw.height * ratio).roundToInt().coerceAtLeast(1)
+                        Bitmap.createScaledBitmap(raw, nw, nh, true).also {
+                            if (it !== raw) raw.recycle()
+                        }
+                    } else {
+                        raw
+                    }
+                }
+            } catch (_: Exception) {
+            } finally {
+                try { retriever.release() } catch (_: Exception) {}
+            }
+            Triple(bmp, sec, res)
+        }
+        thumbBmp?.let { if (it !== probed.first && !it.isRecycled) it.recycle() }
+        thumbBmp = probed.first
+        durationSec = probed.second
+        resolutionText = probed.third
+    }
+
+    val sizeKb = (externalVideoFile.length() / 1024L).coerceAtLeast(1L)
+    val sizeText = if (sizeKb >= 1024L) {
+        String.format(Locale.US, "%.1f МБ", sizeKb / 1024f)
+    } else {
+        "$sizeKb КБ"
+    }
+    val headerText = if (durationSec != null) {
+        "ВИДЕО ГОТОВО • ${VideoKeyframeExtractor.formatTimestampMmSs(durationSec!!)}"
+    } else {
+        "ВИДЕО ИЗ СЕЙФА ГОТОВО"
+    }
+    val subText = listOfNotNull(
+        sizeText,
+        resolutionText,
+        externalVideoFile.name
+    ).joinToString(" • ")
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(TabCard, RoundedCornerShape(10.dp))
+            .border(1.dp, TabGreen.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
+            .padding(8.dp)
+            .testTag("vika_video_preview_bar"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        val activeThumb = thumbBmp
+        if (activeThumb != null && !activeThumb.isRecycled) {
+            Image(
+                bitmap = activeThumb.asImageBitmap(),
+                contentDescription = "Превью видео из Сейфа",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .size(56.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .border(1.dp, TabGreen.copy(alpha = 0.6f), RoundedCornerShape(8.dp))
+            )
+        } else {
+            Box(
+                modifier = Modifier
+                    .size(56.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(Color(0xFF0A1218))
+                    .border(1.dp, TabGreen.copy(alpha = 0.5f), RoundedCornerShape(8.dp)),
+                contentAlignment = Alignment.Center
+            ) {
+                Text("🎬", fontSize = 22.sp)
+            }
+        }
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = headerText,
+                color = TabGreen,
+                fontFamily = FontFamily.Monospace,
+                fontWeight = FontWeight.Bold,
+                fontSize = 10.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = subText,
+                color = TabMuted,
+                fontFamily = FontFamily.Monospace,
+                fontSize = 9.sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
 internal fun ColumnScope.VikaAnalyticsTabContent(
     localSnap: VaultAnalytics.LocalAnalyticsSnapshot,
     selectedModel: String,
@@ -610,7 +797,7 @@ internal fun ColumnScope.VikaKeysModelsTabContent(
     ) {
         Text("1. СВОЙ КЛЮЧ ДОСТУПА", color = TabGreen, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 12.sp)
         Text(
-            "Шифруется в хранилище устройства (${if (isStrongBoxSupported) "аппаратный чип" else "защищённая среда"}). При сохранении сразу подтягивает живой список моделей твоего ключа.",
+            "Шифруется в хранилище устройства (${if (isStrongBoxSupported) "аппаратный чип" else "защищённая среда"}). Без ключа и сети работают «Малипусики Офлайн» во вкладке Задачи.",
             color = TabMuted,
             fontSize = 10.sp
         )
@@ -1029,7 +1216,9 @@ internal fun ColumnScope.VikaKeysModelsTabContent(
         OutlinedTextField(
             value = customPrompt,
             onValueChange = { ByokManager.saveCustomPrompt(context, it) },
-            modifier = Modifier.fillMaxWidth().height(130.dp),
+            minLines = 4,
+            maxLines = 8,
+            modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp, max = 180.dp),
             colors = OutlinedTextFieldDefaults.colors(
                 focusedBorderColor = TabGreen,
                 unfocusedBorderColor = TabBorder,

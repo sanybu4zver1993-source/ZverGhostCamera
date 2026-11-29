@@ -328,7 +328,7 @@ fun StegoCarrierDialog(
                             modifier = Modifier.fillMaxWidth().height(44.dp).testTag("stego_pick_external_btn")
                         ) {
                             Text(
-                                text = externalPickedName ?: "📁 ВЫБРАТЬ ВНЕШНИЙ PNG (PHOTO PICKER)",
+                                text = externalPickedName ?: "📁 ВЫБРАТЬ ВНЕШНИЙ PNG (ГАЛЕРЕЯ)",
                                 color = StegoCyan,
                                 fontFamily = FontFamily.Monospace,
                                 fontSize = 10.sp

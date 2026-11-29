@@ -105,10 +105,10 @@ fun SelfTestDialog(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.Build, contentDescription = "Self-Test", tint = CyberCyan, modifier = Modifier.size(20.dp))
+                        Icon(Icons.Default.Build, contentDescription = "Самодиагностика", tint = CyberCyan, modifier = Modifier.size(20.dp))
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = "SELF-TEST ДИАГНОСТИКА",
+                            text = "САМОДИАГНОСТИКА ZVER",
                             color = CyberCyan,
                             fontFamily = FontFamily.Monospace,
                             fontWeight = FontWeight.Bold,
@@ -135,7 +135,7 @@ fun SelfTestDialog(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "PASS: ${r.passCount}  WARN: ${r.warnCount}  FAIL: ${r.failCount}",
+                            text = "ОК: ${r.passCount}  ВНИМ: ${r.warnCount}  СБОЙ: ${r.failCount}",
                             color = when {
                                 r.failCount > 0 -> CyberRed
                                 r.warnCount > 0 -> CyberAmber
@@ -149,7 +149,7 @@ fun SelfTestDialog(
                             modifier = Modifier.weight(1f)
                         )
                         Text(
-                            text = "4GB RAM PROFILE",
+                            text = "ПРОФИЛЬ ОЗУ 4 ГБ",
                             color = CyberMuted,
                             fontFamily = FontFamily.Monospace,
                             fontSize = 9.sp,
@@ -199,7 +199,7 @@ fun SelfTestDialog(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                                        Icon(statusIcon, contentDescription = item.status.badge, tint = statusColor, modifier = Modifier.size(16.dp))
+                                        Icon(statusIcon, contentDescription = item.status.badgeRu, tint = statusColor, modifier = Modifier.size(16.dp))
                                         Spacer(modifier = Modifier.width(6.dp))
                                         Text(
                                             text = item.title,
@@ -210,7 +210,7 @@ fun SelfTestDialog(
                                         )
                                     }
                                     Text(
-                                        text = item.status.badge,
+                                        text = item.status.badgeRu,
                                         color = Color.Black,
                                         fontFamily = FontFamily.Monospace,
                                         fontWeight = FontWeight.Bold,
@@ -268,8 +268,8 @@ fun SelfTestDialog(
                     OutlinedButton(
                         onClick = {
                             curReport?.let {
-                                SecureClipboard.copySensitive(context, "Zver Self-Test", it.formattedTextReport)
-                                onStatusMessage("SELF-TEST СКОПИРОВАН (45с)")
+                                SecureClipboard.copySensitive(context, "Zver Самодиагностика", it.formattedTextReport)
+                                onStatusMessage("ОТЧЁТ СКОПИРОВАН (45с)")
                             }
                         },
                         enabled = curReport != null,

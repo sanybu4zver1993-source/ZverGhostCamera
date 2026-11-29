@@ -338,3 +338,33 @@
 ### 3. Верификация
 - **Тесты (`AuditAndExternalBridgeTest.kt` + полный прогон):** `gradle :app:testDebugUnitTest --console=plain` -> **BUILD SUCCESSFUL in 3m 37s**, **115/115 PASS** (`0 failures, 0 errors, 0 skipped` по 24 тестовым классам, включая `AuditAndExternalBridgeTest`: 5/5 PASS).
 - **На физическом устройстве Redmi 13C (`23108RN04Y`, Android 15):** поведение HyperOS Camera HAL при Stealth Blackout/ON_STOP и системный chooser Телеграм/браузера — `UNVERIFIED` до проверки на устройстве.
+
+---
+
+## 2026-11-29 — Части А–З (Этап 1 + Пакеты доработок Вика AI, Офлайн-симбиоз, Сейф/Обскура, Харденинг, OPSEC/SecretSplit, 503-фолбэк, Многокадровый разбор видео и UI-полировка 360dp)
+
+### 1. Сводка реализованных изменений по частям А–З
+- **Этап 1 и Часть А (Вика AI скорость + «Малепусики» + русская локализация):**
+  - В `GeminiByokClient.kt` / `ByokManager.kt` оптимизирован `thinkingBudget`, в `LocalSymbiosisCvEngine.kt` и `VikaAiSheet.kt` добавлена привязка комментария «малепусиков» к реальному кадру (4 модели ML Kit), русский интерфейс без непереведённых меток и адаптивная вёрстка чипов на ширине `360dp`.
+- **Часть Б (Холодный старт, `AnalysisScheduler`, Ретро-блики, Обскура и Сейф):**
+  - В `MainActivity.kt`, `AntiForensicsGuard.kt`, `ZverPrefs.kt`, `AnalysisScheduler.kt`, `RetroReflectionDetector.kt` обеспечен безопасный холодный старт API 35, единый планировщик анализа с приоритетом термального режима и детектор коаксиальных ретро-бликов.
+  - В `OfflinePrivacyEngine.kt`, `PrivacyEditorDialog.kt`, `GhostCryptoVault.kt`, `GhostVaultDialog.kt` добавлены слияние/удаление ручных зон маскировки, строгая изоляция профилей `MAIN`/`DECOY`/`DURESS` и неразрушающий `.zvb` обмен/бэкап.
+- **Часть В (Харденинг, выборочный OSINT-фильтр, Sentinel и Decoy-маскировка):**
+  - В `OfflinePrivacyEngine.kt` + `PrivacyEditorDialog.kt` добавлены выборочные OSINT-блоки, инверсия, сброс и удобные таргеты; в `SentinelEngine.kt` — персистентная конфигурация; в `SelfTestEngine.kt` и `DecoyCalculatorScreen.kt` — проверки антифорензики и скрытие подсказки разблокировки.
+- **Часть Г (BYOK SOCKS5/история + HAL PRO + Stego + Приманка + Режимы прикрытия + Настроение Вики):**
+  - В `ByokManager.kt` / `GeminiByokClient.kt` добавлена проверка SOCKS5-прокси, защита редиректов и многоходовая история; в Pro Camera HUD добавлены AWB lock, FPS-чипы и сброс.
+  - В `StegoCarrierEngine.kt` / `StegoCarrierDialog.kt` добавлено PNG-стего (встраивание/извлечение с паролем), в `BaitGalleryGenerator.kt` — генерация галереи-приманки строго в `DECOY`, в `GhostCameraScreen.kt` — режимы прикрытия («Обновление системы» / «Низкий заряд»), в `LocalSymbiosisCvEngine.kt` — динамические реплики «малепусиков».
+- **Часть Д (OPSEC-сканер поверхности + GF(256) `SecretSplit`):**
+  - Созданы `OpsecSurfaceScanner.kt`, `SecretSplitEngine.kt` (схемы `2-of-3`, `3-of-5` и др. с проверкой целостности долей) и экран `SecretSplitDialog.kt`; проверки подключены к `SelfTestEngine.kt`.
+- **Часть Ж (`503` автофолбэк, Chrome-style HUD, полировка на `360dp` и аудит логов):**
+  - В `GeminiByokClient.kt` добавлен `isQuotaOrNetworkFailure` (автоматический переход в локальный офлайн-симбиоз при HTTP `503`/сети без потери `400` ошибок); в `CameraHudComponents.kt` — однострочный Chrome-style верхний HUD с overflow-меню; проверена чистая вёрстка `SelfTestDialog`, `VikaAiSheet`, `PcbLabDialog`, `SecretSplitDialog`, `VaultPhotoEditorDialog` на `360dp`; убраны сырые `System.out` / `printStackTrace` из `app/src/main/java`.
+- **Часть З (Видео-пайплайн, `VIDEO`-превью, многокадровый таймлайн и доступность 48dp / RU):**
+  - **`CaptureManager.kt` + `CameraDialogsLayer.kt` + `GhostCameraScreen.kt`:** добавлен `buildTwoStageFrameFromBitmap(...)` для RAM-only ROI-кадрирования и очистки фона из живого превью-снимка (`glRenderer.captureSnapshotBitmap(960)` -> `cyberVisorEngine.snapshotLatestBitmapCopy()` -> `previewView?.bitmap`), чтобы `Вика AI` и `PCB Лаб` стабильно получали кадр даже в режимах `VIDEO` / `VIDEO+VISOR`, где `imageCapture == null`.
+  - **`VideoKeyframeExtractor.kt`:** добавлены `KeyframeCvSummary`, `toKeyframeCvSummary`, `computeSampleTimestampsUs` (с `.roundToLong()` против переполнения `Int.MAX_VALUE` на длинных роликах >35 мин, отступом 40 мс от EOF и `.distinct()`), `formatTimestampMmSs`, `buildCompactVideoGeminiDossier` и `aggregateVideoTimelineReport`; при `extractForAi` прогоняется `LocalSymbiosisCvEngine.analyzeSymbiosis` по каждому ключевому кадру (`2..5` кадров).
+  - **`VikaAiSheet.kt` + `VikaAiTabs.kt`:** добавлена защита `safeExternalBitmap` от переработанного `Bitmap`, реактивный расчёт `isOnlineNow`, компонент `VikaVideoPreviewBar` (`testTag("vika_video_preview_bar")`), режим `externalVideoFile != null` с переиспользованием `precomputedVideoSummary` при `503`/офлайн-фолбэке без двойного декодирования.
+  - **`GhostVaultDialog.kt`, `GhostSettingsDialog.kt`, `SecretSplitDialog.kt`:** переведены оставшиеся английские `contentDescription` на русский язык, все кнопки-иконки (`IconButton`) доведены до минимального тач-таргета `48.dp`.
+
+### 2. Верификация (текущий срез Частей А–З)
+- **Локальные тесты:** `gradle :app:testDebugUnitTest --offline --console=plain` -> **BUILD SUCCESSFUL in 1m 51s**, **129/129 PASS** (`0 failures, 0 errors, 0 skipped` по **27** тестовым классам, включая `Stage1PartAAndByokTest` 6/6, `PartAAiSpeedAndMalyupusikiTest` 3/3, `PartBAndColdStartTest` 8/8, `PartBObscuraAndVaultTest` 7/7, `PartCHardeningAndFeaturesTest` 5/5, `PartDByokSymbiosisHalTest` 5/5, `PartDDeepSeekAndVikaMoodTest` 5/5, `PartEOpsecAndSecretSplitTest` 4/4, `PartGPolishAndLogFixesTest` 7/7, `PartHVideoAndPolishTest` 4/4).
+- **Сборка:** `compile_applet` -> **Build succeeded - the applet is compiled**.
+- **На физическом устройстве Redmi 13C (`23108RN04Y`, Android 15):** реальное декодирование видеороликов через `MediaMetadataRetriever` на железе MT6769Z, живой захват превью в режиме `VIDEO`, скорость и ответы Gemini API (`thinkingBudget` / `503` фолбэк), а также проверка исторических записей/скриншотов/видео с устройства — `UNVERIFIED`.

@@ -58,7 +58,7 @@ enum class SettingsTab(val titleRu: String) {
     SECURITY_CODECS("🛡️ Защита и Кодеки"),
     AI_VIKA("🧠 Нейросеть (Вика)"),
     MODES_GUIDE("📸 Режимы съёмки"),
-    TERMUX_AUTOMATION("⚡ Termux & Скрипты")
+    TERMUX_AUTOMATION("⚡ Termux и Скрипты")
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -238,7 +238,7 @@ fun GhostSettingsDialog(
                             }
 
                             Spacer(modifier = Modifier.height(10.dp))
-                            Text("1B. PHOTO IQ, ZOOM IQ И ZEBRA (PRO)", color = NeonCyan, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                            Text("1Б. КАЧЕСТВО ФОТО, УМНЫЙ ЗУМ И ЗЕБРА (PRO)", color = NeonCyan, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 11.sp)
                             Text(
                                 "Локальная доводка кадра в ОЗУ (LUT + резкость без переусиления шума) и теле-улучшение при зуме 2x..10x.",
                                 color = CyberMuted,
@@ -266,7 +266,7 @@ fun GhostSettingsDialog(
                                             .clickable {
                                                 photoIqProfile = iq
                                                 ZverPrefs.setPhotoIqProfile(context, iq)
-                                                onStatusMessage("PHOTO IQ: ${iq.labelRu}")
+                                                onStatusMessage("КАЧЕСТВО ФОТО: ${iq.labelRu}")
                                             }
                                             .padding(horizontal = 10.dp, vertical = 6.dp)
                                             .testTag("settings_iq_${iq.name.lowercase()}")
@@ -274,23 +274,23 @@ fun GhostSettingsDialog(
                                 }
                             }
                             Spacer(modifier = Modifier.height(6.dp))
-                            SecurityToggleRow("Zoom Intelligence (2x–10x)", "Авто-чёткость и микроконтраст при цифровом зуме ≥1.8x", zoomIqEnabled) {
+                            SecurityToggleRow("Умный зум 2x–10x (Zoom IQ)", "Авто-чёткость и микроконтраст при цифровом зуме ≥1.8x", zoomIqEnabled) {
                                 zoomIqEnabled = it; ZverPrefs.setZoomIqEnabled(context, it)
                             }
-                            SecurityToggleRow("Smart WebP/JPEG сжатие", "Адаптивное качество (±8%) по плотности деталей и текста кадра", smartCompression) {
+                            SecurityToggleRow("Умное сжатие WebP/JPEG", "Адаптивное качество (±8%) по плотности деталей и текста кадра", smartCompression) {
                                 smartCompression = it
                                 ZverPrefs.setSmartCompressionEnabled(context, it)
-                                onStatusMessage(if (it) "SMART СЖАТИЕ: ВКЛ" else "SMART СЖАТИЕ: ФИКС. ПРЕСЕТ")
+                                onStatusMessage(if (it) "УМНОЕ СЖАТИЕ: ВКЛ" else "УМНОЕ СЖАТИЕ: ФИКС. ПРЕСЕТ")
                             }
                             SecurityToggleRow(
-                                title = "Gyro-EIS Lite (Визор)",
+                                title = "Стабилизация Gyro-EIS (Визор)",
                                 subtitle = "Гироскопическая стабилизация кадра визора через GPU MVP-матрицу (1.10x кроп)",
                                 checked = gyroEisEnabled,
                                 testTag = "settings_eis_switch"
                             ) {
                                 gyroEisEnabled = it
                                 ZverPrefs.setGyroEisEnabled(context, it)
-                                onStatusMessage(if (it) "GYRO-EIS LITE: ВКЛ" else "GYRO-EIS LITE: ВЫКЛ")
+                                onStatusMessage(if (it) "СТАБИЛИЗАЦИЯ GYRO-EIS: ВКЛ" else "СТАБИЛИЗАЦИЯ GYRO-EIS: ВЫКЛ")
                             }
                             Text("Интервал Таймлапса (интервалометр):", color = CyberMuted, fontSize = 10.sp)
                             Row(
@@ -323,7 +323,7 @@ fun GhostSettingsDialog(
                                     )
                                 }
                             }
-                            Text("Порог пересвета Zebra (яркость Y): $zebraThreshold", color = CyberMuted, fontSize = 10.sp)
+                            Text("Порог пересвета Зебра (яркость Y): $zebraThreshold", color = CyberMuted, fontSize = 10.sp)
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(vertical = 4.dp)) {
                                 listOf(225, 235, 240, 248).forEach { thr ->
                                     val sel = zebraThreshold == thr
@@ -353,16 +353,16 @@ fun GhostSettingsDialog(
                             SecurityToggleRow("Anti-PRNU каскад", "Асимметричный срез + 8x8 Skia-деформация сетки + CSPRNG микродизер", antiPrnu) {
                                 antiPrnu = it; ZverPrefs.setAntiPrnuEnabled(context, it)
                             }
-                            SecurityToggleRow("RAM-Only контур", "0 байт на диск — кадры живут только в ОЗУ", ramOnly) {
+                            SecurityToggleRow("Контур только в ОЗУ (RAM-Only)", "0 байт на диск — кадры живут только в ОЗУ", ramOnly) {
                                 ramOnly = it; ZverPrefs.setRamOnlyMode(context, it)
                             }
-                            SecurityToggleRow("Видео без микрофона (Mute)", "Запись видео без аудиодорожки и доступа к MIC", muteVideoAudio) {
+                            SecurityToggleRow("Видео без микрофона (тихо)", "Запись видео без аудиодорожки и доступа к микрофону", muteVideoAudio) {
                                 muteVideoAudio = it; ZverPrefs.setMuteVideoAudio(context, it)
                             }
-                            SecurityToggleRow("PIN Scramble (Перемешивание)", "Случайный порядок цифр при входе в Сейф", pinScramble) {
+                            SecurityToggleRow("Перемешивание цифр PIN", "Случайный порядок кнопок при входе в Сейф", pinScramble) {
                                 pinScramble = it; ZverPrefs.setPinScrambleEnabled(context, it)
                             }
-                            SecurityToggleRow("Snatch Lock (Вырывание)", "Резкий рывок (акселерометр+гиро) блокирует экран", snatchLock) {
+                            SecurityToggleRow("Защита от вырывания", "Резкий рывок (акселерометр+гиро) блокирует экран", snatchLock) {
                                 snatchLock = it; ZverPrefs.setSnatchProtectionEnabled(context, it)
                             }
                             SecurityToggleRow("Переворот экраном вниз", "Кладёшь экраном вниз → мгновенный стелс", flipDisguise) {
@@ -415,7 +415,7 @@ fun GhostSettingsDialog(
                             }
 
                             Spacer(modifier = Modifier.height(10.dp))
-                            Text("3. АВТО-ШРЕДЕР И DEAD-MAN SWITCH", color = CyberGreen, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                            Text("3. АВТО-ШРЕДЕР И ТАЙМЕР НЕАКТИВНОСТИ", color = CyberGreen, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 12.sp)
                             Spacer(modifier = Modifier.height(4.dp))
 
                             Text("Лимит неверных PIN до крипто-шредера:", color = CyberMuted, fontSize = 10.sp)
@@ -441,7 +441,7 @@ fun GhostSettingsDialog(
                                 }
                             }
 
-                            Text("Авто-уничтожение при неактивности (Dead-Man):", color = CyberMuted, fontSize = 10.sp)
+                            Text("Авто-уничтожение при долгой неактивности:", color = CyberMuted, fontSize = 10.sp)
                             Row(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 modifier = Modifier
@@ -553,7 +553,7 @@ fun GhostSettingsDialog(
                                     shape = RoundedCornerShape(6.dp),
                                     modifier = Modifier.weight(1f).heightIn(min = 44.dp)
                                 ) {
-                                    Text("3 PIN (DURESS)", color = Color.White, fontFamily = FontFamily.Monospace, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                    Text("3 PIN (ТРЕВОЖНЫЙ)", color = Color.White, fontFamily = FontFamily.Monospace, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                                 }
                                 Button(
                                     onClick = {
@@ -564,13 +564,13 @@ fun GhostSettingsDialog(
                                     shape = RoundedCornerShape(6.dp),
                                     modifier = Modifier.weight(1f).heightIn(min = 44.dp).testTag("settings_open_selftest_btn")
                                 ) {
-                                    Text("🧪 SELF-TEST", color = NeonCyan, fontFamily = FontFamily.Monospace, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                    Text("🧪 САМОДИАГНОСТИКА", color = NeonCyan, fontFamily = FontFamily.Monospace, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                                 }
                             }
 
                             Spacer(modifier = Modifier.height(6.dp))
-                            val duressState = if (GhostCryptoVault.hasDuressConfigured(context)) "DURESS ПИН: АКТИВЕН" else "DURESS ПИН: НЕ ЗАДАН"
-                            val teeLabel = if (strongBoxCapable) "KeyStore: StrongBox" else "KeyStore: Hardware TEE"
+                            val duressState = if (GhostCryptoVault.hasDuressConfigured(context)) "ТРЕВОЖНЫЙ ПИН: АКТИВЕН" else "ТРЕВОЖНЫЙ ПИН: НЕ ЗАДАН"
+                            val teeLabel = if (strongBoxCapable) "Хранилище: StrongBox" else "Хранилище: Аппаратный TEE"
                             Text("$teeLabel • $duressState", color = CyberMuted, fontFamily = FontFamily.Monospace, fontSize = 9.sp)
 
                             Spacer(modifier = Modifier.height(10.dp))
@@ -648,7 +648,7 @@ fun GhostSettingsDialog(
                                 shape = RoundedCornerShape(8.dp),
                                 modifier = Modifier.fillMaxWidth().height(48.dp)
                             ) {
-                                Icon(Icons.Default.Psychology, contentDescription = "Вика AI", tint = NeonCyan, modifier = Modifier.size(18.dp))
+                                Icon(Icons.Default.Psychology, contentDescription = "Вика ИИ", tint = NeonCyan, modifier = Modifier.size(18.dp))
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text("ОТКРЫТЬ ПАНЕЛЬ ВИКИ И АНАЛИТИКУ", color = NeonCyan, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 11.sp)
                             }
@@ -904,8 +904,8 @@ fun GhostSettingsDialog(
                                 modeKey = null
                             )
                             ModeExplanationCard(
-                                title = "🛡️ ДОЗОР (APEX SENTINEL v5.0)",
-                                desc = "Автономная охрана: 12x12 детектор движения с фильтром прохожих (2/4/6 сек), датчик удара/стука, авто-CLAHE в темноте, 2-Stage кроп лица и опциональный триаж в Вику AI.",
+                                title = "🛡️ ДОЗОР (СТРАЖ ПЕРИМЕТРА v5.0)",
+                                desc = "Автономная охрана: 12x12 детектор движения с фильтром прохожих (2/4/6 сек), датчик удара/стука, авто-CLAHE в темноте, 2-шаговый кроп лица и опциональный триаж в Вику ИИ.",
                                 modeKey = "SENTINEL",
                                 onSelectMode = { key ->
                                     onSelectMode(key)
@@ -981,7 +981,7 @@ fun GhostSettingsDialog(
 
                             Spacer(modifier = Modifier.height(10.dp))
 
-                            Text("DEEP-LINK URI (SINGLETOP — БЕЗ ДУБЛЕЙ ОКНА):", color = CyberGreen, fontFamily = FontFamily.Monospace, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            Text("КОМАНДЫ DEEP-LINK URI (БЕЗ ДУБЛЕЙ ОКНА):", color = CyberGreen, fontFamily = FontFamily.Monospace, fontSize = 11.sp, fontWeight = FontWeight.Bold)
 
                             AutomationCommandCard(
                                 label = "Сделать фото с текущей сцены (Termux / ADB):",
@@ -1144,7 +1144,7 @@ private fun AutomationCommandCard(label: String, cmd: String, onCopy: () -> Unit
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(cmd, color = NeonCyan, fontFamily = FontFamily.Monospace, fontSize = 10.sp, modifier = Modifier.weight(1f))
-            IconButton(onClick = onCopy, modifier = Modifier.size(28.dp)) {
+            IconButton(onClick = onCopy, modifier = Modifier.size(48.dp)) {
                 Icon(Icons.Default.ContentCopy, contentDescription = "Копировать", tint = CyberGreen, modifier = Modifier.size(16.dp))
             }
         }

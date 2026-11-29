@@ -1,6 +1,7 @@
 package com.example.ui
 
 import android.content.Context
+import android.graphics.Bitmap
 import androidx.camera.core.ImageCapture
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -63,6 +64,7 @@ internal fun CameraDialogsLayer(
     captureExecutor: ExecutorService,
     isDcpDehazeActive: Boolean,
     sentinelIsNight: Boolean,
+    onCapturePreviewFallbackBitmap: (suspend () -> Bitmap?)? = null,
     onDismissVault: () -> Unit,
     onVaultUpdated: () -> Unit,
     onDismissCamouflage: () -> Unit,
@@ -169,32 +171,67 @@ internal fun CameraDialogsLayer(
             externalBitmap = null,
             externalVideoFile = null,
             onCaptureLiveFrame = {
-                val cap = imageCapture ?: return@VikaAiSheet null
-                CaptureManager(
-                    context = context,
-                    imageCapture = cap,
-                    captureExecutor = captureExecutor
-                ).captureCleanFrameForAi()
+                val cap = imageCapture
+                if (cap != null) {
+                    CaptureManager(
+                        context = context,
+                        imageCapture = cap,
+                        captureExecutor = captureExecutor
+                    ).captureCleanFrameForAi()
+                } else {
+                    val bmp = onCapturePreviewFallbackBitmap?.invoke()?.takeIf { !it.isRecycled }
+                        ?: return@VikaAiSheet null
+                    try {
+                        val frame = CaptureManager.buildTwoStageFrameFromBitmap(
+                            sourceBitmap = bmp,
+                            applyClahe = false,
+                            detectFaceCrop = false,
+                            isolateBackground = false
+                        )
+                        frame.fullBytes to frame.fullMimeType
+                    } finally {
+                        if (!bmp.isRecycled) bmp.recycle()
+                    }
+                }
             },
             onCaptureTwoStageFrame = { detectCrop, isolateBg ->
-                val cap = imageCapture ?: return@VikaAiSheet null
-                CaptureManager(
-                    context = context,
-                    imageCapture = cap,
-                    captureExecutor = captureExecutor
-                ).captureTwoStageFrameForAi(
-                    applyClahe = isDcpDehazeActive || sentinelIsNight,
-                    detectFaceCrop = detectCrop,
-                    isolateBackground = isolateBg
-                )
+                val cap = imageCapture
+                if (cap != null) {
+                    CaptureManager(
+                        context = context,
+                        imageCapture = cap,
+                        captureExecutor = captureExecutor
+                    ).captureTwoStageFrameForAi(
+                        applyClahe = isDcpDehazeActive || sentinelIsNight,
+                        detectFaceCrop = detectCrop,
+                        isolateBackground = isolateBg
+                    )
+                } else {
+                    val bmp = onCapturePreviewFallbackBitmap?.invoke()?.takeIf { !it.isRecycled }
+                        ?: return@VikaAiSheet null
+                    try {
+                        CaptureManager.buildTwoStageFrameFromBitmap(
+                            sourceBitmap = bmp,
+                            applyClahe = isDcpDehazeActive || sentinelIsNight,
+                            detectFaceCrop = detectCrop,
+                            isolateBackground = isolateBg
+                        )
+                    } finally {
+                        if (!bmp.isRecycled) bmp.recycle()
+                    }
+                }
             },
             onCaptureOfflineBitmap = {
-                val cap = imageCapture ?: return@VikaAiSheet null
-                CaptureManager(
-                    context = context,
-                    imageCapture = cap,
-                    captureExecutor = captureExecutor
-                ).captureBitmapInRamForOfflineCv()
+                val cap = imageCapture
+                if (cap != null) {
+                    CaptureManager(
+                        context = context,
+                        imageCapture = cap,
+                        captureExecutor = captureExecutor
+                    ).captureBitmapInRamForOfflineCv()
+                } else {
+                    onCapturePreviewFallbackBitmap?.invoke()?.takeIf { !it.isRecycled }
+                }
             },
             onStatusMessage = onStatusMessage,
             onDismiss = onDismissVika
@@ -205,12 +242,16 @@ internal fun CameraDialogsLayer(
         PcbLabDialog(
             initialBitmap = null,
             onCaptureFromCamera = {
-                val cap = imageCapture ?: return@PcbLabDialog null
-                CaptureManager(
-                    context = context,
-                    imageCapture = cap,
-                    captureExecutor = captureExecutor
-                ).captureBitmapInRamForOfflineCv()
+                val cap = imageCapture
+                if (cap != null) {
+                    CaptureManager(
+                        context = context,
+                        imageCapture = cap,
+                        captureExecutor = captureExecutor
+                    ).captureBitmapInRamForOfflineCv()
+                } else {
+                    onCapturePreviewFallbackBitmap?.invoke()?.takeIf { !it.isRecycled }
+                }
             },
             onSavedToVault = onPcbSavedToVault,
             onDismiss = onDismissPcbLab

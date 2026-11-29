@@ -22,10 +22,10 @@ import java.security.KeyStore
  */
 object SelfTestEngine {
 
-    enum class CheckStatus(val badge: String) {
-        PASS("PASS"),
-        WARN("WARN"),
-        FAIL("FAIL")
+    enum class CheckStatus(val badge: String, val badgeRu: String) {
+        PASS("PASS", "ОК"),
+        WARN("WARN", "ВНИМ"),
+        FAIL("FAIL", "СБОЙ")
     }
 
     data class SelfTestItem(

@@ -25,6 +25,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.nio.ByteOrder
 import kotlin.coroutines.resume
 import kotlin.math.abs
@@ -883,293 +884,397 @@ object LocalSymbiosisCvEngine {
     suspend fun isolateForegroundPersonClean(
         bitmap: Bitmap,
         blurBackground: Boolean = true
-    ): IsolationResult = suspendCancellableCoroutine { cont ->
-        val options = SelfieSegmenterOptions.Builder()
-            .setDetectorMode(SelfieSegmenterOptions.SINGLE_IMAGE_MODE)
-            .build()
-        val segmenter = Segmentation.getClient(options)
-        val input = InputImage.fromBitmap(bitmap, 0)
-
-        segmenter.process(input)
-            .addOnSuccessListener { mask ->
-                try {
-                    val mw = mask.width
-                    val mh = mask.height
-                    val floatBuf = mask.buffer.apply { rewind() }
-                        .order(ByteOrder.nativeOrder())
-                        .asFloatBuffer()
-                    val count = min(floatBuf.remaining(), mw * mh)
-                    val probs = FloatArray(mw * mh)
-                    floatBuf.get(probs, 0, count)
-
-                    var fgPixels = 0
-                    for (i in probs.indices) {
-                        if (probs[i] >= 0.55f) fgPixels++
-                    }
-                    val coveragePct = (fgPixels * 100f) / max(1, probs.size)
-                    if (coveragePct < 3.0f) {
-                        val copy = bitmap.copy(Bitmap.Config.ARGB_8888, false)
-                        segmenter.close()
-                        if (cont.isActive) cont.resume(IsolationResult(copy, coveragePct, false))
-                        return@addOnSuccessListener
-                    }
-
-                    val w = bitmap.width
-                    val h = bitmap.height
-                    val srcScaled = if (w == mw && h == mh) bitmap else Bitmap.createScaledBitmap(bitmap, mw, mh, true)
-                    val bgBmp = if (blurBackground) {
-                        val tinyW = max(6, mw / 14)
-                        val tinyH = max(6, mh / 14)
-                        val tiny = Bitmap.createScaledBitmap(srcScaled, tinyW, tinyH, true)
-                        val blurred = Bitmap.createScaledBitmap(tiny, mw, mh, true)
-                        tiny.recycle()
-                        blurred
-                    } else null
-
-                    val srcPixels = IntArray(mw * mh)
-                    srcScaled.getPixels(srcPixels, 0, mw, 0, 0, mw, mh)
-                    val bgPixels = if (bgBmp != null) {
-                        IntArray(mw * mh).also { bgBmp.getPixels(it, 0, mw, 0, 0, mw, mh) }
-                    } else null
-                    bgBmp?.recycle()
-
-                    val outPixels = IntArray(mw * mh)
-                    for (i in outPixels.indices) {
-                        val alpha = ((probs[i] - 0.35f) / 0.35f).coerceIn(0f, 1f)
-                        val fg = srcPixels[i]
-                        val bg = if (bgPixels != null) {
-                            val bp = bgPixels[i]
-                            // Dim blurred background to 35% so surroundings lose details
-                            val br = ((Color.red(bp) * 35) / 100)
-                            val bgG = ((Color.green(bp) * 35) / 100)
-                            val bb = ((Color.blue(bp) * 35) / 100)
-                            Color.rgb(br, bgG, bb)
-                        } else {
-                            Color.rgb(8, 12, 16)
-                        }
-                        if (alpha >= 0.98f) {
-                            outPixels[i] = fg
-                        } else if (alpha <= 0.02f) {
-                            outPixels[i] = bg
-                        } else {
-                            val inv = 1f - alpha
-                            val r = (Color.red(fg) * alpha + Color.red(bg) * inv).toInt().coerceIn(0, 255)
-                            val g = (Color.green(fg) * alpha + Color.green(bg) * inv).toInt().coerceIn(0, 255)
-                            val b = (Color.blue(fg) * alpha + Color.blue(bg) * inv).toInt().coerceIn(0, 255)
-                            outPixels[i] = Color.rgb(r, g, b)
-                        }
-                    }
-
-                    val maskedSmall = Bitmap.createBitmap(outPixels, mw, mh, Bitmap.Config.ARGB_8888)
-                    val finalBmp = if (w == mw && h == mh) {
-                        maskedSmall
-                    } else {
-                        Bitmap.createScaledBitmap(maskedSmall, w, h, true).also { maskedSmall.recycle() }
-                    }
-                    if (srcScaled !== bitmap) srcScaled.recycle()
-
-                    segmenter.close()
-                    if (cont.isActive) cont.resume(IsolationResult(finalBmp, coveragePct, true))
-                } catch (_: Exception) {
-                    val copy = bitmap.copy(Bitmap.Config.ARGB_8888, false)
-                    segmenter.close()
-                    if (cont.isActive) cont.resume(IsolationResult(copy, 0f, false))
-                }
+    ): IsolationResult = withTimeoutOrNull(2_500L) {
+        suspendCancellableCoroutine { cont ->
+            val segmenter = try {
+                val options = SelfieSegmenterOptions.Builder()
+                    .setDetectorMode(SelfieSegmenterOptions.SINGLE_IMAGE_MODE)
+                    .build()
+                Segmentation.getClient(options)
+            } catch (_: Throwable) {
+                val copy = bitmap.copy(Bitmap.Config.ARGB_8888, false)
+                if (cont.isActive) cont.resume(IsolationResult(copy, 0f, false))
+                return@suspendCancellableCoroutine
             }
-            .addOnFailureListener {
-                segmenter.close()
+            cont.invokeOnCancellation { try { segmenter.close() } catch (_: Throwable) {} }
+
+            try {
+                val input = InputImage.fromBitmap(bitmap, 0)
+                segmenter.process(input)
+                    .addOnSuccessListener { mask ->
+                        try {
+                            val mw = mask.width
+                            val mh = mask.height
+                            val floatBuf = mask.buffer.apply { rewind() }
+                                .order(ByteOrder.nativeOrder())
+                                .asFloatBuffer()
+                            val count = min(floatBuf.remaining(), mw * mh)
+                            val probs = FloatArray(mw * mh)
+                            floatBuf.get(probs, 0, count)
+
+                            var fgPixels = 0
+                            for (i in probs.indices) {
+                                if (probs[i] >= 0.55f) fgPixels++
+                            }
+                            val coveragePct = (fgPixels * 100f) / max(1, probs.size)
+                            if (coveragePct < 3.0f) {
+                                val copy = bitmap.copy(Bitmap.Config.ARGB_8888, false)
+                                try { segmenter.close() } catch (_: Throwable) {}
+                                if (cont.isActive) cont.resume(IsolationResult(copy, coveragePct, false))
+                                return@addOnSuccessListener
+                            }
+
+                            val w = bitmap.width
+                            val h = bitmap.height
+                            val srcScaled = if (w == mw && h == mh) bitmap else Bitmap.createScaledBitmap(bitmap, mw, mh, true)
+                            val bgBmp = if (blurBackground) {
+                                val tinyW = max(6, mw / 14)
+                                val tinyH = max(6, mh / 14)
+                                val tiny = Bitmap.createScaledBitmap(srcScaled, tinyW, tinyH, true)
+                                val blurred = Bitmap.createScaledBitmap(tiny, mw, mh, true)
+                                tiny.recycle()
+                                blurred
+                            } else null
+
+                            val srcPixels = IntArray(mw * mh)
+                            srcScaled.getPixels(srcPixels, 0, mw, 0, 0, mw, mh)
+                            val bgPixels = if (bgBmp != null) {
+                                IntArray(mw * mh).also { bgBmp.getPixels(it, 0, mw, 0, 0, mw, mh) }
+                            } else null
+                            bgBmp?.recycle()
+
+                            val outPixels = IntArray(mw * mh)
+                            for (i in outPixels.indices) {
+                                val alpha = ((probs[i] - 0.35f) / 0.35f).coerceIn(0f, 1f)
+                                val fg = srcPixels[i]
+                                val bg = if (bgPixels != null) {
+                                    val bp = bgPixels[i]
+                                    val br = ((Color.red(bp) * 35) / 100)
+                                    val bgG = ((Color.green(bp) * 35) / 100)
+                                    val bb = ((Color.blue(bp) * 35) / 100)
+                                    Color.rgb(br, bgG, bb)
+                                } else {
+                                    Color.rgb(8, 12, 16)
+                                }
+                                if (alpha >= 0.98f) {
+                                    outPixels[i] = fg
+                                } else if (alpha <= 0.02f) {
+                                    outPixels[i] = bg
+                                } else {
+                                    val inv = 1f - alpha
+                                    val r = (Color.red(fg) * alpha + Color.red(bg) * inv).toInt().coerceIn(0, 255)
+                                    val g = (Color.green(fg) * alpha + Color.green(bg) * inv).toInt().coerceIn(0, 255)
+                                    val b = (Color.blue(fg) * alpha + Color.blue(bg) * inv).toInt().coerceIn(0, 255)
+                                    outPixels[i] = Color.rgb(r, g, b)
+                                }
+                            }
+
+                            val maskedSmall = Bitmap.createBitmap(outPixels, mw, mh, Bitmap.Config.ARGB_8888)
+                            val finalBmp = if (w == mw && h == mh) {
+                                maskedSmall
+                            } else {
+                                Bitmap.createScaledBitmap(maskedSmall, w, h, true).also { maskedSmall.recycle() }
+                            }
+                            if (srcScaled !== bitmap) srcScaled.recycle()
+
+                            try { segmenter.close() } catch (_: Throwable) {}
+                            if (cont.isActive) cont.resume(IsolationResult(finalBmp, coveragePct, true))
+                        } catch (_: Throwable) {
+                            val copy = bitmap.copy(Bitmap.Config.ARGB_8888, false)
+                            try { segmenter.close() } catch (_: Throwable) {}
+                            if (cont.isActive) cont.resume(IsolationResult(copy, 0f, false))
+                        }
+                    }
+                    .addOnFailureListener {
+                        try { segmenter.close() } catch (_: Throwable) {}
+                        val copy = bitmap.copy(Bitmap.Config.ARGB_8888, false)
+                        if (cont.isActive) cont.resume(IsolationResult(copy, 0f, false))
+                    }
+                    .addOnCanceledListener {
+                        try { segmenter.close() } catch (_: Throwable) {}
+                        val copy = bitmap.copy(Bitmap.Config.ARGB_8888, false)
+                        if (cont.isActive) cont.resume(IsolationResult(copy, 0f, false))
+                    }
+            } catch (_: Throwable) {
+                try { segmenter.close() } catch (_: Throwable) {}
                 val copy = bitmap.copy(Bitmap.Config.ARGB_8888, false)
                 if (cont.isActive) cont.resume(IsolationResult(copy, 0f, false))
             }
-    }
+        }
+    } ?: IsolationResult(bitmap.copy(Bitmap.Config.ARGB_8888, false), 0f, false)
 
     private suspend fun measureForegroundCoverage(bitmap: Bitmap): Float? =
-        suspendCancellableCoroutine { cont ->
-            val options = SelfieSegmenterOptions.Builder()
-                .setDetectorMode(SelfieSegmenterOptions.SINGLE_IMAGE_MODE)
-                .enableRawSizeMask()
-                .build()
-            val segmenter = Segmentation.getClient(options)
-            val input = InputImage.fromBitmap(bitmap, 0)
-            segmenter.process(input)
-                .addOnSuccessListener { mask ->
-                    try {
-                        val floatBuf = mask.buffer.apply { rewind() }
-                            .order(ByteOrder.nativeOrder())
-                            .asFloatBuffer()
-                        val total = max(1, mask.width * mask.height)
-                        var fg = 0
-                        val n = min(floatBuf.remaining(), total)
-                        for (i in 0 until n) {
-                            if (floatBuf.get() >= 0.55f) fg++
-                        }
-                        segmenter.close()
-                        if (cont.isActive) cont.resume((fg * 100f) / total)
-                    } catch (_: Exception) {
-                        segmenter.close()
-                        if (cont.isActive) cont.resume(null)
-                    }
+        withTimeoutOrNull(2_000L) {
+            suspendCancellableCoroutine { cont ->
+                val segmenter = try {
+                    val options = SelfieSegmenterOptions.Builder()
+                        .setDetectorMode(SelfieSegmenterOptions.SINGLE_IMAGE_MODE)
+                        .enableRawSizeMask()
+                        .build()
+                    Segmentation.getClient(options)
+                } catch (_: Throwable) {
+                    if (cont.isActive) cont.resume(null)
+                    return@suspendCancellableCoroutine
                 }
-                .addOnFailureListener {
-                    segmenter.close()
+                cont.invokeOnCancellation { try { segmenter.close() } catch (_: Throwable) {} }
+                try {
+                    val input = InputImage.fromBitmap(bitmap, 0)
+                    segmenter.process(input)
+                        .addOnSuccessListener { mask ->
+                            try {
+                                val floatBuf = mask.buffer.apply { rewind() }
+                                    .order(ByteOrder.nativeOrder())
+                                    .asFloatBuffer()
+                                val total = max(1, mask.width * mask.height)
+                                var fg = 0
+                                val n = min(floatBuf.remaining(), total)
+                                for (i in 0 until n) {
+                                    if (floatBuf.get() >= 0.55f) fg++
+                                }
+                                try { segmenter.close() } catch (_: Throwable) {}
+                                if (cont.isActive) cont.resume((fg * 100f) / total)
+                            } catch (_: Throwable) {
+                                try { segmenter.close() } catch (_: Throwable) {}
+                                if (cont.isActive) cont.resume(null)
+                            }
+                        }
+                        .addOnFailureListener {
+                            try { segmenter.close() } catch (_: Throwable) {}
+                            if (cont.isActive) cont.resume(null)
+                        }
+                        .addOnCanceledListener {
+                            try { segmenter.close() } catch (_: Throwable) {}
+                            if (cont.isActive) cont.resume(null)
+                        }
+                } catch (_: Throwable) {
+                    try { segmenter.close() } catch (_: Throwable) {}
                     if (cont.isActive) cont.resume(null)
                 }
+            }
         }
 
     suspend fun detectFacesRich(bitmap: Bitmap): List<FaceSummary> =
-        suspendCancellableCoroutine { cont ->
-            val options = FaceDetectorOptions.Builder()
-                .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_FAST)
-                .build()
-            val detector = FaceDetection.getClient(options)
-            val input = InputImage.fromBitmap(bitmap, 0)
-            val w = bitmap.width.toFloat().coerceAtLeast(1f)
-            val h = bitmap.height.toFloat().coerceAtLeast(1f)
-
-            detector.process(input)
-                .addOnSuccessListener { faces ->
-                    val res = faces.map { f ->
-                        val b = f.boundingBox
-                        FaceSummary(
-                            rect = RectF(
-                                (b.left / w).coerceIn(0f, 1f),
-                                (b.top / h).coerceIn(0f, 1f),
-                                (b.right / w).coerceIn(0f, 1f),
-                                (b.bottom / h).coerceIn(0f, 1f)
-                            ),
-                            yawDeg = f.headEulerAngleY,
-                            rollDeg = f.headEulerAngleZ
-                        )
-                    }
-                    detector.close()
-                    if (cont.isActive) cont.resume(res)
+        withTimeoutOrNull(2_000L) {
+            suspendCancellableCoroutine { cont ->
+                val detector = try {
+                    val options = FaceDetectorOptions.Builder()
+                        .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_FAST)
+                        .build()
+                    FaceDetection.getClient(options)
+                } catch (_: Throwable) {
+                    if (cont.isActive) cont.resume(emptyList())
+                    return@suspendCancellableCoroutine
                 }
-                .addOnFailureListener {
-                    detector.close()
+                cont.invokeOnCancellation { try { detector.close() } catch (_: Throwable) {} }
+                try {
+                    val input = InputImage.fromBitmap(bitmap, 0)
+                    val w = bitmap.width.toFloat().coerceAtLeast(1f)
+                    val h = bitmap.height.toFloat().coerceAtLeast(1f)
+
+                    detector.process(input)
+                        .addOnSuccessListener { faces ->
+                            val res = faces.map { f ->
+                                val b = f.boundingBox
+                                FaceSummary(
+                                    rect = RectF(
+                                        (b.left / w).coerceIn(0f, 1f),
+                                        (b.top / h).coerceIn(0f, 1f),
+                                        (b.right / w).coerceIn(0f, 1f),
+                                        (b.bottom / h).coerceIn(0f, 1f)
+                                    ),
+                                    yawDeg = f.headEulerAngleY,
+                                    rollDeg = f.headEulerAngleZ
+                                )
+                            }
+                            try { detector.close() } catch (_: Throwable) {}
+                            if (cont.isActive) cont.resume(res)
+                        }
+                        .addOnFailureListener {
+                            try { detector.close() } catch (_: Throwable) {}
+                            if (cont.isActive) cont.resume(emptyList())
+                        }
+                        .addOnCanceledListener {
+                            try { detector.close() } catch (_: Throwable) {}
+                            if (cont.isActive) cont.resume(emptyList())
+                        }
+                } catch (_: Throwable) {
+                    try { detector.close() } catch (_: Throwable) {}
                     if (cont.isActive) cont.resume(emptyList())
                 }
-        }
+            }
+        } ?: emptyList()
 
     suspend fun detectObjectsOffline(bitmap: Bitmap): List<DetectedObjectSummary> =
-        suspendCancellableCoroutine { cont ->
-            val options = ObjectDetectorOptions.Builder()
-                .setDetectorMode(ObjectDetectorOptions.SINGLE_IMAGE_MODE)
-                .enableMultipleObjects()
-                .enableClassification()
-                .build()
-            val detector = ObjectDetection.getClient(options)
-            val input = InputImage.fromBitmap(bitmap, 0)
-            val w = bitmap.width.toFloat().coerceAtLeast(1f)
-            val h = bitmap.height.toFloat().coerceAtLeast(1f)
-
-            detector.process(input)
-                .addOnSuccessListener { objs ->
-                    val list = objs.map { obj ->
-                        val b = obj.boundingBox
-                        val bestLabel = obj.labels.maxByOrNull { it.confidence }
-                        DetectedObjectSummary(
-                            rect = RectF(
-                                (b.left / w).coerceIn(0f, 1f),
-                                (b.top / h).coerceIn(0f, 1f),
-                                (b.right / w).coerceIn(0f, 1f),
-                                (b.bottom / h).coerceIn(0f, 1f)
-                            ),
-                            label = translateObjectCategory(bestLabel?.text),
-                            confidence = bestLabel?.confidence ?: 0.5f
-                        )
-                    }.sortedByDescending { it.rect.width() * it.rect.height() }
-                    detector.close()
-                    if (cont.isActive) cont.resume(list)
+        withTimeoutOrNull(2_000L) {
+            suspendCancellableCoroutine { cont ->
+                val detector = try {
+                    val options = ObjectDetectorOptions.Builder()
+                        .setDetectorMode(ObjectDetectorOptions.SINGLE_IMAGE_MODE)
+                        .enableMultipleObjects()
+                        .enableClassification()
+                        .build()
+                    ObjectDetection.getClient(options)
+                } catch (_: Throwable) {
+                    if (cont.isActive) cont.resume(emptyList())
+                    return@suspendCancellableCoroutine
                 }
-                .addOnFailureListener {
-                    detector.close()
+                cont.invokeOnCancellation { try { detector.close() } catch (_: Throwable) {} }
+                try {
+                    val input = InputImage.fromBitmap(bitmap, 0)
+                    val w = bitmap.width.toFloat().coerceAtLeast(1f)
+                    val h = bitmap.height.toFloat().coerceAtLeast(1f)
+
+                    detector.process(input)
+                        .addOnSuccessListener { objs ->
+                            val list = objs.map { obj ->
+                                val b = obj.boundingBox
+                                val bestLabel = obj.labels.maxByOrNull { it.confidence }
+                                DetectedObjectSummary(
+                                    rect = RectF(
+                                        (b.left / w).coerceIn(0f, 1f),
+                                        (b.top / h).coerceIn(0f, 1f),
+                                        (b.right / w).coerceIn(0f, 1f),
+                                        (b.bottom / h).coerceIn(0f, 1f)
+                                    ),
+                                    label = translateObjectCategory(bestLabel?.text),
+                                    confidence = bestLabel?.confidence ?: 0.5f
+                                )
+                            }.sortedByDescending { it.rect.width() * it.rect.height() }
+                            try { detector.close() } catch (_: Throwable) {}
+                            if (cont.isActive) cont.resume(list)
+                        }
+                        .addOnFailureListener {
+                            try { detector.close() } catch (_: Throwable) {}
+                            if (cont.isActive) cont.resume(emptyList())
+                        }
+                        .addOnCanceledListener {
+                            try { detector.close() } catch (_: Throwable) {}
+                            if (cont.isActive) cont.resume(emptyList())
+                        }
+                } catch (_: Throwable) {
+                    try { detector.close() } catch (_: Throwable) {}
                     if (cont.isActive) cont.resume(emptyList())
                 }
-        }
+            }
+        } ?: emptyList()
 
     suspend fun detectSceneLabelsOffline(bitmap: Bitmap): List<SceneTag> =
-        suspendCancellableCoroutine { cont ->
-            val options = ImageLabelerOptions.Builder()
-                .setConfidenceThreshold(0.50f)
-                .build()
-            val labeler = ImageLabeling.getClient(options)
-            val input = InputImage.fromBitmap(bitmap, 0)
-            labeler.process(input)
-                .addOnSuccessListener { labels ->
-                    val list = labels.map { SceneTag(translateSceneTagRu(it.text), it.confidence) }
-                        .sortedByDescending { it.confidence }
-                        .distinctBy { it.label.lowercase() }
-                        .take(10)
-                    labeler.close()
-                    if (cont.isActive) cont.resume(list)
+        withTimeoutOrNull(2_000L) {
+            suspendCancellableCoroutine { cont ->
+                val labeler = try {
+                    val options = ImageLabelerOptions.Builder()
+                        .setConfidenceThreshold(0.50f)
+                        .build()
+                    ImageLabeling.getClient(options)
+                } catch (_: Throwable) {
+                    if (cont.isActive) cont.resume(emptyList())
+                    return@suspendCancellableCoroutine
                 }
-                .addOnFailureListener {
-                    labeler.close()
+                cont.invokeOnCancellation { try { labeler.close() } catch (_: Throwable) {} }
+                try {
+                    val input = InputImage.fromBitmap(bitmap, 0)
+                    labeler.process(input)
+                        .addOnSuccessListener { labels ->
+                            val list = labels.map { SceneTag(translateSceneTagRu(it.text), it.confidence) }
+                                .sortedByDescending { it.confidence }
+                                .distinctBy { it.label.lowercase() }
+                                .take(10)
+                            try { labeler.close() } catch (_: Throwable) {}
+                            if (cont.isActive) cont.resume(list)
+                        }
+                        .addOnFailureListener {
+                            try { labeler.close() } catch (_: Throwable) {}
+                            if (cont.isActive) cont.resume(emptyList())
+                        }
+                        .addOnCanceledListener {
+                            try { labeler.close() } catch (_: Throwable) {}
+                            if (cont.isActive) cont.resume(emptyList())
+                        }
+                } catch (_: Throwable) {
+                    try { labeler.close() } catch (_: Throwable) {}
                     if (cont.isActive) cont.resume(emptyList())
                 }
-        }
+            }
+        } ?: emptyList()
 
     suspend fun detectPoseOffline(bitmap: Bitmap): PoseSummary =
-        suspendCancellableCoroutine { cont ->
-            val options = PoseDetectorOptions.Builder()
-                .setDetectorMode(PoseDetectorOptions.SINGLE_IMAGE_MODE)
-                .build()
-            val detector = PoseDetection.getClient(options)
-            val input = InputImage.fromBitmap(bitmap, 0)
-            val w = bitmap.width.toFloat().coerceAtLeast(1f)
-            val h = bitmap.height.toFloat().coerceAtLeast(1f)
-
-            detector.process(input)
-                .addOnSuccessListener { pose ->
-                    val visible = pose.allPoseLandmarks.filter { it.inFrameLikelihood >= 0.45f }
-                    if (visible.size < 4) {
-                        detector.close()
-                        if (cont.isActive) cont.resume(PoseSummary(false, visible.size, "нет фигуры", null))
-                        return@addOnSuccessListener
-                    }
-
-                    val lShoulder = pose.getPoseLandmark(PoseLandmark.LEFT_SHOULDER)
-                    val rShoulder = pose.getPoseLandmark(PoseLandmark.RIGHT_SHOULDER)
-                    val lWrist = pose.getPoseLandmark(PoseLandmark.LEFT_WRIST)
-                    val rWrist = pose.getPoseLandmark(PoseLandmark.RIGHT_WRIST)
-                    val lHip = pose.getPoseLandmark(PoseLandmark.LEFT_HIP)
-                    val lKnee = pose.getPoseLandmark(PoseLandmark.LEFT_KNEE)
-
-                    val handsUp = (lWrist != null && lShoulder != null && lWrist.position.y < lShoulder.position.y) ||
-                        (rWrist != null && rShoulder != null && rWrist.position.y < rShoulder.position.y)
-                    val crouching = lHip != null && lKnee != null && abs(lHip.position.y - lKnee.position.y) < h * 0.12f
-
-                    val posture = when {
-                        handsUp -> "человек (${visible.size} точек, рука поднята)"
-                        crouching -> "человек (${visible.size} точек, сидит/присел)"
-                        else -> "фигура человека (${visible.size}/33 точек)"
-                    }
-
-                    var minX = Float.MAX_VALUE
-                    var minY = Float.MAX_VALUE
-                    var maxX = 0f
-                    var maxY = 0f
-                    for (lm in visible) {
-                        minX = min(minX, lm.position.x / w)
-                        minY = min(minY, lm.position.y / h)
-                        maxX = max(maxX, lm.position.x / w)
-                        maxY = max(maxY, lm.position.y / h)
-                    }
-                    val torsoRect = RectF(
-                        minX.coerceIn(0f, 1f),
-                        minY.coerceIn(0f, 1f),
-                        maxX.coerceIn(0f, 1f),
-                        maxY.coerceIn(0f, 1f)
-                    ).takeIf { it.width() > 0.04f && it.height() > 0.04f }
-
-                    detector.close()
-                    if (cont.isActive) cont.resume(PoseSummary(true, visible.size, posture, torsoRect))
+        withTimeoutOrNull(2_000L) {
+            suspendCancellableCoroutine { cont ->
+                val detector = try {
+                    val options = PoseDetectorOptions.Builder()
+                        .setDetectorMode(PoseDetectorOptions.SINGLE_IMAGE_MODE)
+                        .build()
+                    PoseDetection.getClient(options)
+                } catch (_: Throwable) {
+                    if (cont.isActive) cont.resume(PoseSummary(false, 0, "нет фигуры", null))
+                    return@suspendCancellableCoroutine
                 }
-                .addOnFailureListener {
-                    detector.close()
-                    if (cont.isActive) cont.resume(PoseSummary(false, 0, "ошибка", null))
+                cont.invokeOnCancellation { try { detector.close() } catch (_: Throwable) {} }
+                try {
+                    val input = InputImage.fromBitmap(bitmap, 0)
+                    val w = bitmap.width.toFloat().coerceAtLeast(1f)
+                    val h = bitmap.height.toFloat().coerceAtLeast(1f)
+
+                    detector.process(input)
+                        .addOnSuccessListener { pose ->
+                            val visible = pose.allPoseLandmarks.filter { it.inFrameLikelihood >= 0.45f }
+                            if (visible.size < 4) {
+                                try { detector.close() } catch (_: Throwable) {}
+                                if (cont.isActive) cont.resume(PoseSummary(false, visible.size, "нет фигуры", null))
+                                return@addOnSuccessListener
+                            }
+
+                            val lShoulder = pose.getPoseLandmark(PoseLandmark.LEFT_SHOULDER)
+                            val rShoulder = pose.getPoseLandmark(PoseLandmark.RIGHT_SHOULDER)
+                            val lWrist = pose.getPoseLandmark(PoseLandmark.LEFT_WRIST)
+                            val rWrist = pose.getPoseLandmark(PoseLandmark.RIGHT_WRIST)
+                            val lHip = pose.getPoseLandmark(PoseLandmark.LEFT_HIP)
+                            val lKnee = pose.getPoseLandmark(PoseLandmark.LEFT_KNEE)
+
+                            val handsUp = (lWrist != null && lShoulder != null && lWrist.position.y < lShoulder.position.y) ||
+                                (rWrist != null && rShoulder != null && rWrist.position.y < rShoulder.position.y)
+                            val crouching = lHip != null && lKnee != null && abs(lHip.position.y - lKnee.position.y) < h * 0.12f
+
+                            val posture = when {
+                                handsUp -> "человек (${visible.size} точек, рука поднята)"
+                                crouching -> "человек (${visible.size} точек, сидит/присел)"
+                                else -> "фигура человека (${visible.size}/33 точек)"
+                            }
+
+                            var minX = Float.MAX_VALUE
+                            var minY = Float.MAX_VALUE
+                            var maxX = 0f
+                            var maxY = 0f
+                            for (lm in visible) {
+                                minX = min(minX, lm.position.x / w)
+                                minY = min(minY, lm.position.y / h)
+                                maxX = max(maxX, lm.position.x / w)
+                                maxY = max(maxY, lm.position.y / h)
+                            }
+                            val torsoRect = RectF(
+                                minX.coerceIn(0f, 1f),
+                                minY.coerceIn(0f, 1f),
+                                maxX.coerceIn(0f, 1f),
+                                maxY.coerceIn(0f, 1f)
+                            ).takeIf { it.width() > 0.04f && it.height() > 0.04f }
+
+                            try { detector.close() } catch (_: Throwable) {}
+                            if (cont.isActive) cont.resume(PoseSummary(true, visible.size, posture, torsoRect))
+                        }
+                        .addOnFailureListener {
+                            try { detector.close() } catch (_: Throwable) {}
+                            if (cont.isActive) cont.resume(PoseSummary(false, 0, "нет фигуры", null))
+                        }
+                        .addOnCanceledListener {
+                            try { detector.close() } catch (_: Throwable) {}
+                            if (cont.isActive) cont.resume(PoseSummary(false, 0, "нет фигуры", null))
+                        }
+                } catch (_: Throwable) {
+                    try { detector.close() } catch (_: Throwable) {}
+                    if (cont.isActive) cont.resume(PoseSummary(false, 0, "нет фигуры", null))
                 }
-        }
+            }
+        } ?: PoseSummary(false, 0, "нет фигуры", null)
 
     private suspend fun detectTextRich(bitmap: Bitmap): Pair<List<OfflinePrivacyEngine.NormalizedRegion>, String> =
         OfflinePrivacyEngine.detectTextOffline(bitmap)

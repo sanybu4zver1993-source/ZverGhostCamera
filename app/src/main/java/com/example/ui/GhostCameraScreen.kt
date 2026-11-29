@@ -407,7 +407,7 @@ fun GhostCameraScreen(
         val persistent = isCapturing || isRecordingVideo ||
             msg.startsWith("⏳") ||
             upper.contains("ОШИБКА") || upper.contains("СБОЙ") ||
-            upper.contains("НЕТ ДОСТУПА") || upper.contains("SNATCH")
+            upper.contains("НЕТ ДОСТУПА") || upper.contains("РЫВКА") || upper.contains("ЗАБЛОКИРОВАН")
         if (!persistent) {
             delay(4000)
             if (lastStatusMessage == msg) {
@@ -693,7 +693,7 @@ fun GhostCameraScreen(
                     showVikaSheet = false
                     isToolsDrawerOpen = false
                     isStealthBlackoutActive = true
-                    lastStatusMessage = "⚡ SNATCH LOCK: ДОСТУП ЗАБЛОКИРОВАН"
+                    lastStatusMessage = "⚡ ЗАЩИТА ОТ РЫВКА: ДОСТУП ЗАБЛОКИРОВАН"
                     onQuickExitToCamouflage()
                 }
             }
@@ -825,7 +825,7 @@ fun GhostCameraScreen(
                                     }.onFailure { err ->
                                         SentinelEngine.logEvent(
                                             SentinelEngine.EventKind.INFO,
-                                            "Вика AI офлайн/лимит (${err.message}): сохранён разбор 6-NN"
+                                            "Вика ИИ офлайн/лимит (${err.message}): сохранён разбор 6-NN"
                                         )
                                     }
                                 } finally {
@@ -2060,7 +2060,7 @@ fun GhostCameraScreen(
                     imageCapture = capture
                     activeImageAnalysis = fallback.activeImageAnalysis
                     boundUseCasesSummary = fallback.activeUseCasesSummary
-                    lastStatusMessage = "Night Extension: откат на базовый поток HAL"
+                    lastStatusMessage = "Ночной режим: откат на базовый поток HAL"
                 },
                 onFatalBindError = { e ->
                     boundUseCasesSummary = "CAMERA BIND ERROR: ${e.javaClass.simpleName}"
@@ -2397,7 +2397,7 @@ fun GhostCameraScreen(
                     glRenderer.eisOffsetX = 0f
                     glRenderer.eisOffsetY = 0f
                 }
-                lastStatusMessage = if (next) "GYRO-EIS LITE: ВКЛ (ВИЗОР)" else "GYRO-EIS LITE: ВЫКЛ"
+                lastStatusMessage = if (next) "СТАБИЛИЗАЦИЯ GYRO-EIS: ВКЛ (ВИЗОР)" else "СТАБИЛИЗАЦИЯ GYRO-EIS: ВЫКЛ"
             },
             onTriggerRetroScan = { launchRetroReflectionScan() },
             onToggleTimeLapse = { toggleTimeLapseRecording() },
@@ -2515,11 +2515,11 @@ fun GhostCameraScreen(
             },
             onSavePulseMetrics = { bpm, hrv ->
                 ZverPrefs.saveLastPulseBpm(context, bpm, hrvMs = hrv ?: 0)
-                val clipText = if (hrv != null) "ЧСС: $bpm BPM | HRV (~6-8с): $hrv мс" else "ЧСС: $bpm BPM"
-                SecureClipboard.copySensitive(context, "Zver BioVisor", clipText)
+                val clipText = if (hrv != null) "ЧСС: $bpm уд/мин | HRV (~6-8с): $hrv мс" else "ЧСС: $bpm уд/мин"
+                SecureClipboard.copySensitive(context, "Zver БиоВизор", clipText)
                 triggerHapticFeedback(isStealth = true)
                 val hrvMsg = hrv?.let { " / HRV ~${it}мс" } ?: ""
-                lastStatusMessage = "❤️ ЗАМЕР: $bpm BPM$hrvMsg (СКОПИРОВАНО 45с)"
+                lastStatusMessage = "❤️ ЗАМЕР: $bpm уд/мин$hrvMsg (СКОПИРОВАНО 45с)"
             },
             onSaveVisorSnapshot = {
                 val savedBadge = visorMode.badgeRu
@@ -2697,6 +2697,13 @@ fun GhostCameraScreen(
             captureExecutor = captureExecutor,
             isDcpDehazeActive = isDcpDehazeActive,
             sentinelIsNight = telemetry.sentinelIsNight,
+            onCapturePreviewFallbackBitmap = {
+                when {
+                    useGpuVisorPipeline -> withContext(Dispatchers.Default) { glRenderer.captureSnapshotBitmap(960) }
+                    visorMode != VisorMode.NORMAL -> withContext(Dispatchers.Default) { cyberVisorEngine.snapshotLatestBitmapCopy() }
+                    else -> withContext(Dispatchers.Main) { previewView?.bitmap }
+                }
+            },
             onDismissVault = {
                 showVaultDialog = false
                 forcePinSetupFlow = false

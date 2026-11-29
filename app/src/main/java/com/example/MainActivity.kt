@@ -396,7 +396,7 @@ class MainActivity : ComponentActivity() {
                                 contentAlignment = Alignment.Center
                             ) {
                                 Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(24.dp)) {
-                                    Icon(Icons.Default.VisibilityOff, contentDescription = "Blocked", tint = CyberRed, modifier = Modifier.size(48.dp))
+                                    Icon(Icons.Default.VisibilityOff, contentDescription = "Заблокировано", tint = CyberRed, modifier = Modifier.size(48.dp))
                                     Spacer(modifier = Modifier.height(12.dp))
                                     Text(
                                         text = "ЗАПИСЬ ЭКРАНА ЗАБЛОКИРОВАНА",
@@ -408,7 +408,7 @@ class MainActivity : ComponentActivity() {
                                     )
                                     Spacer(modifier = Modifier.height(6.dp))
                                     Text(
-                                        text = "Android 15 ScreenRecording Guard",
+                                        text = "Щит защиты записи экрана Android 15",
                                         color = CyberMuted,
                                         fontFamily = FontFamily.Monospace,
                                         fontSize = 11.sp
@@ -464,7 +464,7 @@ fun CameraPermissionGate(
             ) {
                 Icon(
                     imageVector = Icons.Default.Shield,
-                    contentDescription = "Security",
+                    contentDescription = "Щит безопасности",
                     tint = CyberGreen,
                     modifier = Modifier.size(54.dp)
                 )
@@ -482,7 +482,7 @@ fun CameraPermissionGate(
                 Spacer(modifier = Modifier.height(8.dp))
 
                 Text(
-                    text = "ОФФЛАЙН-СХРОН // OPT-IN BYOK // БЕЗ EXIF",
+                    text = "ОФФЛАЙН-СХРОН // СВОЙ КЛЮЧ // БЕЗ EXIF",
                     color = CyberMuted,
                     fontFamily = FontFamily.Monospace,
                     fontSize = 11.sp
@@ -491,7 +491,7 @@ fun CameraPermissionGate(
                 Spacer(modifier = Modifier.height(20.dp))
 
                 Text(
-                    text = "Камере нужен прямой доступ к сенсору устройства. Снимки и сейф шифруются локально без фоновой телеметрии. Сеть (INTERNET) используется ТОЛЬКО по твоему запросу при подключении твоего BYOK API-ключа.",
+                    text = "Камере нужен прямой доступ к сенсору устройства. Снимки и сейф шифруются локально без фоновой телеметрии. Сеть (INTERNET) используется ТОЛЬКО по твоему запросу при подключении твоего API-ключа.",
                     color = Color.White,
                     fontSize = 13.sp,
                     textAlign = TextAlign.Center

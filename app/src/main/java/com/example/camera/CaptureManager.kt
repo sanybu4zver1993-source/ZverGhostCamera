@@ -85,6 +85,97 @@ class CaptureManager(
                 }
             }
         }
+
+        /**
+         * Builds a RAM-only [TwoStageAiFrame] from an already-decoded [sourceBitmap] (e.g. live Video/Visor
+         * preview snapshot when ImageCapture is unbound). Does NOT recycle [sourceBitmap].
+         */
+        suspend fun buildTwoStageFrameFromBitmap(
+            sourceBitmap: Bitmap,
+            applyClahe: Boolean = false,
+            detectFaceCrop: Boolean = true,
+            isolateBackground: Boolean = false
+        ): TwoStageAiFrame = withContext(Dispatchers.Default) {
+            var isolatedBmp: Bitmap? = null
+            var dehazeBmp: Bitmap? = null
+            try {
+                var cropBytes: ByteArray? = null
+                var cropMime = "image/webp"
+                var facesCount = 0
+                var cropKind: String? = null
+                var symReport: com.example.privacy.LocalSymbiosisCvEngine.SymbiosisReport? = null
+                var isolatedApplied = false
+
+                var baseForFull = sourceBitmap
+                if (isolateBackground) {
+                    val iso = com.example.privacy.LocalSymbiosisCvEngine.isolateForegroundPersonClean(
+                        bitmap = sourceBitmap,
+                        blurBackground = true
+                    )
+                    if (iso.hasForegroundSubject) {
+                        isolatedBmp = iso.bitmap
+                        baseForFull = iso.bitmap
+                        isolatedApplied = true
+                    } else {
+                        if (!iso.bitmap.isRecycled) iso.bitmap.recycle()
+                    }
+                }
+
+                val targetForFull = if (applyClahe) {
+                    ExifStripper.applyContrastDehaze(baseForFull).also { dehazeBmp = it }
+                } else {
+                    baseForFull
+                }
+                val procFull = ExifStripper.processBitmapClean(
+                    sourceBitmap = targetForFull,
+                    recycleSource = false,
+                    preset = ExifStripper.CompressionPreset.BALANCED,
+                    antiPrnu = false,
+                    qualityOverride = 82
+                )
+                val fullBytesOut = procFull.cleanBytes
+                val fullMimeOut = if (procFull.isWebP) "image/webp" else "image/jpeg"
+
+                if (detectFaceCrop) {
+                    val report = com.example.privacy.LocalSymbiosisCvEngine.analyzeSymbiosis(
+                        bitmap = sourceBitmap,
+                        includeForegroundCoverage = false
+                    )
+                    symReport = report
+                    facesCount = report.faces.size
+                    val roi = report.bestRoiRegion()
+                    if (roi != null) {
+                        cropKind = report.bestRoiKindLabel()
+                        val cropRes = ExifStripper.extractRegionCropClean(
+                            sourceBitmap = sourceBitmap,
+                            normalizedRect = roi,
+                            paddingRatio = 0.40f,
+                            applyAntiGlare = true,
+                            maxCropDim = 768,
+                            qualityOverride = 84
+                        )
+                        if (cropRes != null) {
+                            cropBytes = cropRes.cleanBytes
+                            cropMime = if (cropRes.isWebP) "image/webp" else "image/jpeg"
+                        }
+                    }
+                }
+
+                TwoStageAiFrame(
+                    fullBytes = fullBytesOut,
+                    fullMimeType = fullMimeOut,
+                    faceCropBytes = cropBytes,
+                    faceCropMimeType = cropMime,
+                    detectedFacesCount = facesCount,
+                    cropKindLabel = cropKind,
+                    symbiosisReport = symReport,
+                    backgroundIsolated = isolatedApplied
+                )
+            } finally {
+                dehazeBmp?.let { if (it !== sourceBitmap && !it.isRecycled) it.recycle() }
+                isolatedBmp?.let { if (it !== sourceBitmap && !it.isRecycled) it.recycle() }
+            }
+        }
     }
 
     data class CaptureResult(
@@ -797,19 +888,8 @@ class CaptureManager(
         val rawShot = captureRawJpeg()
         var decoded: android.graphics.Bitmap? = null
         var upright: android.graphics.Bitmap? = null
-        var isolatedBmp: android.graphics.Bitmap? = null
         try {
             val res = withContext(Dispatchers.Default) {
-                var cropBytes: ByteArray? = null
-                var cropMime = "image/webp"
-                var facesCount = 0
-                var cropKind: String? = null
-                var symReport: com.example.privacy.LocalSymbiosisCvEngine.SymbiosisReport? = null
-                var isolatedApplied = false
-
-                var fullBytesOut: ByteArray
-                var fullMimeOut: String
-
                 if (detectFaceCrop || isolateBackground) {
                     val opts = android.graphics.BitmapFactory.Options().apply {
                         inSampleSize = 2
@@ -824,56 +904,12 @@ class CaptureManager(
                             val m = android.graphics.Matrix().apply { postRotate(rawShot.rotationDegrees.toFloat()) }
                             android.graphics.Bitmap.createBitmap(srcBmp, 0, 0, srcBmp.width, srcBmp.height, m, true)
                         }
-
-                        var baseForFull = upright!!
-                        if (isolateBackground) {
-                            val iso = com.example.privacy.LocalSymbiosisCvEngine.isolateForegroundPersonClean(
-                                bitmap = upright!!,
-                                blurBackground = true
-                            )
-                            if (iso.hasForegroundSubject) {
-                                isolatedBmp = iso.bitmap
-                                baseForFull = iso.bitmap
-                                isolatedApplied = true
-                            } else {
-                                if (!iso.bitmap.isRecycled) iso.bitmap.recycle()
-                            }
-                        }
-
-                        val procFull = ExifStripper.processBitmapClean(
-                            sourceBitmap = if (applyClahe) ExifStripper.applyContrastDehaze(baseForFull) else baseForFull,
-                            recycleSource = false,
-                            preset = ExifStripper.CompressionPreset.ULTRA_TINY,
-                            antiPrnu = false,
-                            qualityOverride = 82
+                        buildTwoStageFrameFromBitmap(
+                            sourceBitmap = upright!!,
+                            applyClahe = applyClahe,
+                            detectFaceCrop = detectFaceCrop,
+                            isolateBackground = isolateBackground
                         )
-                        fullBytesOut = procFull.cleanBytes
-                        fullMimeOut = if (procFull.isWebP) "image/webp" else "image/jpeg"
-
-                        if (detectFaceCrop) {
-                            val report = com.example.privacy.LocalSymbiosisCvEngine.analyzeSymbiosis(
-                                bitmap = upright!!,
-                                includeForegroundCoverage = false
-                            )
-                            symReport = report
-                            facesCount = report.faces.size
-                            val roi = report.bestRoiRegion()
-                            if (roi != null) {
-                                cropKind = report.bestRoiKindLabel()
-                                val cropRes = ExifStripper.extractRegionCropClean(
-                                    sourceBitmap = upright!!,
-                                    normalizedRect = roi,
-                                    paddingRatio = 0.40f,
-                                    applyAntiGlare = true,
-                                    maxCropDim = 768,
-                                    qualityOverride = 84
-                                )
-                                if (cropRes != null) {
-                                    cropBytes = cropRes.cleanBytes
-                                    cropMime = if (cropRes.isWebP) "image/webp" else "image/jpeg"
-                                }
-                            }
-                        }
                     } else {
                         val processedFull = ExifStripper.processAndPurgeExif(
                             rawJpeg = rawShot.bytes,
@@ -882,11 +918,12 @@ class CaptureManager(
                             preset = ExifStripper.CompressionPreset.BALANCED,
                             antiPrnu = false
                         )
-                        fullBytesOut = processedFull.cleanJpegBytes
-                        fullMimeOut = if (processedFull.isWebP) "image/webp" else "image/jpeg"
+                        TwoStageAiFrame(
+                            fullBytes = processedFull.cleanJpegBytes,
+                            fullMimeType = if (processedFull.isWebP) "image/webp" else "image/jpeg"
+                        )
                     }
                 } else {
-                    // Pure Full-Frame mode (no local CV cropping or isolation)
                     val processedFull = ExifStripper.processAndPurgeExif(
                         rawJpeg = rawShot.bytes,
                         rotationDegrees = rawShot.rotationDegrees,
@@ -894,25 +931,15 @@ class CaptureManager(
                         preset = ExifStripper.CompressionPreset.BALANCED,
                         antiPrnu = false
                     )
-                    fullBytesOut = processedFull.cleanJpegBytes
-                    fullMimeOut = if (processedFull.isWebP) "image/webp" else "image/jpeg"
+                    TwoStageAiFrame(
+                        fullBytes = processedFull.cleanJpegBytes,
+                        fullMimeType = if (processedFull.isWebP) "image/webp" else "image/jpeg"
+                    )
                 }
-
-                TwoStageAiFrame(
-                    fullBytes = fullBytesOut,
-                    fullMimeType = fullMimeOut,
-                    faceCropBytes = cropBytes,
-                    faceCropMimeType = cropMime,
-                    detectedFacesCount = facesCount,
-                    cropKindLabel = cropKind,
-                    symbiosisReport = symReport,
-                    backgroundIsolated = isolatedApplied
-                )
             }
             res
         } finally {
             Arrays.fill(rawShot.bytes, 0.toByte())
-            isolatedBmp?.let { if (!it.isRecycled) it.recycle() }
             upright?.let { if (it !== decoded && !it.isRecycled) it.recycle() }
             decoded?.let { if (!it.isRecycled) it.recycle() }
         }

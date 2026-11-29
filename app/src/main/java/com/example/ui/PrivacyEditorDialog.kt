@@ -19,6 +19,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -462,11 +463,12 @@ fun PrivacyEditorDialog(
             Box(
                 modifier = Modifier
                     .weight(1f)
-                    .heightIn(min = 180.dp)
+                    .heightIn(min = 240.dp)
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(10.dp))
                     .background(Color.Black)
                     .border(1.dp, EdBorder, RoundedCornerShape(10.dp))
+                    .testTag("obscura_preview_box")
                     .onSizeChanged { canvasSize = it }
                     .pointerInput(canvasSize) {
                         detectTapGestures { tap ->
@@ -479,7 +481,7 @@ fun PrivacyEditorDialog(
                             }
                             if (hit != null) {
                                 selectedRegionId = hit.id
-                                statusText = "Зона выбрана — тяни пальцем или жми «Удалить»"
+                                statusText = "Зона выбрана — двигай, меняй размер −/+ или удали"
                             } else {
                                 selectedRegionId = null
                             }
@@ -624,209 +626,239 @@ fun PrivacyEditorDialog(
                     }
                 }
 
+                // Floating contextual toolbar overlaid inside canvas -> ZERO viewport shrink/jump on selection!
+                val selectedRegion = regions.firstOrNull { it.id == selectedRegionId }
+                if (selectedRegion != null) {
+                    Row(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .padding(6.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(Color(0xE6111820))
+                            .border(1.dp, Color(0xFFFFEA00).copy(alpha = 0.7f), RoundedCornerShape(10.dp))
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "🎯 Зона",
+                            color = Color(0xFFFFEA00),
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 10.sp,
+                            modifier = Modifier.weight(1f)
+                        )
+                        FilledTonalButton(
+                            onClick = {
+                                val nextRect = OfflinePrivacyEngine.scaleRegionClamped(selectedRegion.rect, 0.86f)
+                                regions = regions.map { if (it.id == selectedRegion.id) it.copy(rect = nextRect) else it }
+                                statusText = "Зона уменьшена"
+                            },
+                            contentPadding = PaddingValues(0.dp),
+                            modifier = Modifier.size(34.dp).testTag("obscura_zone_resize_minus")
+                        ) {
+                            Text("−", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                        }
+                        FilledTonalButton(
+                            onClick = {
+                                val nextRect = OfflinePrivacyEngine.scaleRegionClamped(selectedRegion.rect, 1.16f)
+                                regions = regions.map { if (it.id == selectedRegion.id) it.copy(rect = nextRect) else it }
+                                statusText = "Зона увеличена"
+                            },
+                            contentPadding = PaddingValues(0.dp),
+                            modifier = Modifier.size(34.dp).testTag("obscura_zone_resize_plus")
+                        ) {
+                            Text("+", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                        }
+                        Button(
+                            onClick = {
+                                regions = regions.filterNot { it.id == selectedRegion.id }
+                                selectedRegionId = null
+                                statusText = "Удалена 1 зона (осталось ${regions.size})"
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = EdRed),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                            modifier = Modifier.height(34.dp).testTag("obscura_delete_selected_btn")
+                        ) {
+                            Text("🗑 УДАЛИТЬ", color = Color.White, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 10.sp)
+                        }
+                    }
+                }
+
                 if (isProcessing) {
                     CircularProgressIndicator(color = EdGreen)
                 }
             }
 
-            val selectedRegion = regions.firstOrNull { it.id == selectedRegionId }
-            if (selectedRegion != null) {
-                Spacer(modifier = Modifier.height(6.dp))
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(Color(0xFF1A222C))
-                        .border(1.dp, Color(0xFFFFEA00).copy(alpha = 0.6f), RoundedCornerShape(8.dp))
-                        .padding(horizontal = 10.dp, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "🎯 Зона выбрана • двигай пальцем по фото",
-                        color = Color(0xFFFFEA00),
-                        fontFamily = FontFamily.Monospace,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 10.sp,
-                        modifier = Modifier.weight(1f)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Button(
-                        onClick = {
-                            regions = regions.filterNot { it.id == selectedRegion.id }
-                            selectedRegionId = null
-                            statusText = "Удалена 1 зона (осталось ${regions.size})"
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = EdRed),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
-                        modifier = Modifier.height(34.dp).testTag("obscura_delete_selected_btn")
-                    ) {
-                        Text("🗑 УДАЛИТЬ", color = Color.White, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 10.sp)
-                    }
-                }
-            }
-
             Spacer(modifier = Modifier.height(6.dp))
 
-            // Style Chips (wraps cleanly so nothing clips)
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
+            // Bounded compact control deck so Mask panel never crushes the photo preview
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 185.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(5.dp)
             ) {
-                OfflinePrivacyEngine.RedactionStyle.values().forEach { s ->
-                    val isSel = style == s
-                    Text(
-                        text = s.labelRu,
-                        color = if (isSel) Color.Black else EdMuted,
-                        fontFamily = FontFamily.Monospace,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 10.sp,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(if (isSel) EdGreen else EdSurface)
-                            .border(1.dp, if (isSel) EdGreen else EdBorder, RoundedCornerShape(6.dp))
-                            .clickable {
-                                style = s
-                                if (s == OfflinePrivacyEngine.RedactionStyle.MASK && regions.isEmpty()) {
-                                    statusText = "Выбери маску и размер! Для авто-наложения жми АВТО-ЛИЦА или обведи пальцем"
-                                }
-                            }
-                            .padding(horizontal = 10.dp, vertical = 6.dp)
-                            .testTag("obscura_style_${s.name.lowercase()}")
-                    )
-                }
-
-                Text(
-                    text = if (antiPrnu) "АНТИ-ШУМ: ВКЛ" else "АНТИ-ШУМ: ВЫКЛ",
-                    color = if (antiPrnu) Color.Black else EdMuted,
-                    fontFamily = FontFamily.Monospace,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 10.sp,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(if (antiPrnu) EdCyan else EdSurface)
-                        .border(1.dp, if (antiPrnu) EdCyan else EdBorder, RoundedCornerShape(6.dp))
-                        .clickable { antiPrnu = !antiPrnu }
-                        .padding(horizontal = 10.dp, vertical = 6.dp)
-                )
-            }
-
-            if (style == OfflinePrivacyEngine.RedactionStyle.MASK) {
-                Spacer(modifier = Modifier.height(6.dp))
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(EdSurface)
-                        .border(1.dp, EdBorder, RoundedCornerShape(8.dp))
-                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                // Style Chips (wraps cleanly so nothing clips)
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        OfflinePrivacyEngine.MaskPreset.values().forEach { mp ->
-                            val isMpSel = maskPreset == mp
-                            Text(
-                                text = mp.labelRu,
-                                color = if (isMpSel) Color.Black else Color.White,
-                                fontFamily = FontFamily.Monospace,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 10.sp,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .background(if (isMpSel) EdCyan else EdBlack)
-                                    .border(1.dp, if (isMpSel) EdCyan else EdBorder, RoundedCornerShape(6.dp))
-                                    .clickable {
-                                        if (mp == OfflinePrivacyEngine.MaskPreset.CUSTOM_PNG) {
-                                            customMaskPickerLauncher.launch(
-                                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                            )
-                                        } else {
-                                            maskPreset = mp
-                                        }
-                                    }
-                                    .padding(horizontal = 9.dp, vertical = 5.dp)
-                                    .testTag("obscura_mask_${mp.name.lowercase()}")
-                            )
-                        }
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
+                    OfflinePrivacyEngine.RedactionStyle.values().forEach { s ->
+                        val isSel = style == s
                         Text(
-                            text = "РАЗМЕР: ${(maskScale * 100).toInt()}%",
-                            color = EdCyan,
+                            text = s.labelRu,
+                            color = if (isSel) Color.Black else EdMuted,
                             fontFamily = FontFamily.Monospace,
                             fontWeight = FontWeight.Bold,
                             fontSize = 10.sp,
-                            modifier = Modifier.width(88.dp)
-                        )
-                        FilledTonalButton(
-                            onClick = { maskScale = (maskScale - 0.10f).coerceIn(0.6f, 2.2f) },
-                            contentPadding = PaddingValues(0.dp),
-                            modifier = Modifier.size(44.dp).testTag("obscura_mask_scale_minus")
-                        ) {
-                            Text("−", fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                        }
-                        Slider(
-                            value = maskScale,
-                            onValueChange = { maskScale = it },
-                            valueRange = 0.6f..2.2f,
-                            colors = SliderDefaults.colors(
-                                thumbColor = EdGreen,
-                                activeTrackColor = EdGreen,
-                                inactiveTrackColor = EdBorder
-                            ),
                             modifier = Modifier
-                                .weight(1f)
-                                .testTag("obscura_mask_scale_slider")
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(if (isSel) EdGreen else EdSurface)
+                                .border(1.dp, if (isSel) EdGreen else EdBorder, RoundedCornerShape(6.dp))
+                                .clickable {
+                                    style = s
+                                    if (s == OfflinePrivacyEngine.RedactionStyle.MASK && regions.isEmpty()) {
+                                        statusText = "Выбери маску и размер! Для авто-наложения жми АВТО-ЛИЦА или обведи пальцем"
+                                    }
+                                }
+                                .padding(horizontal = 10.dp, vertical = 5.dp)
+                                .testTag("obscura_style_${s.name.lowercase()}")
                         )
-                        FilledTonalButton(
-                            onClick = { maskScale = (maskScale + 0.10f).coerceIn(0.6f, 2.2f) },
-                            contentPadding = PaddingValues(0.dp),
-                            modifier = Modifier.size(44.dp).testTag("obscura_mask_scale_plus")
+                    }
+
+                    Text(
+                        text = if (antiPrnu) "АНТИ-ШУМ: ВКЛ" else "АНТИ-ШУМ: ВЫКЛ",
+                        color = if (antiPrnu) Color.Black else EdMuted,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 10.sp,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(if (antiPrnu) EdCyan else EdSurface)
+                            .border(1.dp, if (antiPrnu) EdCyan else EdBorder, RoundedCornerShape(6.dp))
+                            .clickable { antiPrnu = !antiPrnu }
+                            .padding(horizontal = 10.dp, vertical = 5.dp)
+                    )
+                }
+
+                if (style == OfflinePrivacyEngine.RedactionStyle.MASK) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(EdSurface)
+                            .border(1.dp, EdBorder, RoundedCornerShape(8.dp))
+                            .padding(horizontal = 8.dp, vertical = 5.dp),
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Text("+", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                            OfflinePrivacyEngine.MaskPreset.values().forEach { mp ->
+                                val isMpSel = maskPreset == mp
+                                Text(
+                                    text = mp.labelRu,
+                                    color = if (isMpSel) Color.Black else Color.White,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 10.sp,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(if (isMpSel) EdCyan else EdBlack)
+                                        .border(1.dp, if (isMpSel) EdCyan else EdBorder, RoundedCornerShape(6.dp))
+                                        .clickable {
+                                            if (mp == OfflinePrivacyEngine.MaskPreset.CUSTOM_PNG) {
+                                                customMaskPickerLauncher.launch(
+                                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                                )
+                                            } else {
+                                                maskPreset = mp
+                                            }
+                                        }
+                                        .padding(horizontal = 9.dp, vertical = 4.dp)
+                                        .testTag("obscura_mask_${mp.name.lowercase()}")
+                                )
+                            }
                         }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = "МАСШТАБ: ${(maskScale * 100).toInt()}%",
+                                color = EdCyan,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 9.5.sp,
+                                modifier = Modifier.width(92.dp)
+                            )
+                            FilledTonalButton(
+                                onClick = { maskScale = (maskScale - 0.10f).coerceIn(0.6f, 2.2f) },
+                                contentPadding = PaddingValues(0.dp),
+                                modifier = Modifier.size(40.dp).testTag("obscura_mask_scale_minus")
+                            ) {
+                                Text("−", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                            }
+                            Slider(
+                                value = maskScale,
+                                onValueChange = { maskScale = it },
+                                valueRange = 0.6f..2.2f,
+                                colors = SliderDefaults.colors(
+                                    thumbColor = EdGreen,
+                                    activeTrackColor = EdGreen,
+                                    inactiveTrackColor = EdBorder
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("obscura_mask_scale_slider")
+                            )
+                            FilledTonalButton(
+                                onClick = { maskScale = (maskScale + 0.10f).coerceIn(0.6f, 2.2f) },
+                                contentPadding = PaddingValues(0.dp),
+                                modifier = Modifier.size(40.dp).testTag("obscura_mask_scale_plus")
+                            ) {
+                                Text("+", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                            }
+                        }
+                    }
+                }
+
+                // Single horizontal row for Compression Presets so preview height stays large
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    ExifStripper.CompressionPreset.values().forEach { cp ->
+                        val isSel = preset == cp
+                        Text(
+                            text = cp.labelRu,
+                            color = if (isSel) Color.Black else EdMuted,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(if (isSel) EdGreen else EdSurface)
+                                .border(1.dp, if (isSel) EdGreen else EdBorder, RoundedCornerShape(6.dp))
+                                .clickable { preset = cp }
+                                .padding(horizontal = 8.dp, vertical = 5.dp)
+                        )
                     }
                 }
             }
 
             Spacer(modifier = Modifier.height(6.dp))
-
-            // Compression Presets Flow
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                ExifStripper.CompressionPreset.values().forEach { cp ->
-                    val isSel = preset == cp
-                    Text(
-                        text = cp.labelRu,
-                        color = if (isSel) Color.Black else EdMuted,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 9.sp,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(if (isSel) EdGreen else EdSurface)
-                            .border(1.dp, if (isSel) EdGreen else EdBorder, RoundedCornerShape(6.dp))
-                            .clickable { preset = cp }
-                            .padding(horizontal = 8.dp, vertical = 5.dp)
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(8.dp))
 
             // Save & Share Row (renders at FULL original sourceBitmap resolution!)
             Row(

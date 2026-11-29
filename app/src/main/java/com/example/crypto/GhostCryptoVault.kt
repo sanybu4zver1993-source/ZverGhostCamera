@@ -649,6 +649,65 @@ object GhostCryptoVault {
         return EncryptedMediaDataSource(file, getActiveVaultKey(context))
     }
 
+    /**
+     * Collects candidate keys strictly limited to [profile] (active session PIN key first, then
+     * existing same-profile AndroidKeyStore fallback). NEVER crosses between MAIN and DECOY.
+     */
+    private fun candidateKeysForProfile(profile: VaultProfile): List<SecretKey> {
+        val list = mutableListOf<SecretKey>()
+        val pinKey = if (profile == VaultProfile.MAIN) activeMainKey else activeDecoyKey
+        if (pinKey != null) list.add(pinKey)
+        getExistingHardwareKeystoreKeyOrNull("Ghost_Vault_${profile.name}")?.let { ksKey ->
+            if (list.none { it === ksKey }) list.add(ksKey)
+        }
+        return list
+    }
+
+    /**
+     * Resolves a working key for a GCF2 file strictly within [profile] by authenticating chunk #0.
+     * Useful when files were captured before PIN unlock (KeyStore Fallback) and later opened inside
+     * the authenticated [profile] session.
+     */
+    fun resolveAuthorizedSameProfileKeyForGcf2(
+        context: Context,
+        file: File,
+        profile: VaultProfile = activeProfile
+    ): SecretKey? {
+        if (!isGcf2File(file)) return null
+        val header = GcfChunkedCodec.readHeader(file) ?: return null
+        if (header.chunkCount <= 0) return null
+        val candidates = candidateKeysForProfile(profile).ifEmpty { listOf(getActiveVaultKey(context)) }
+        return try {
+            java.io.RandomAccessFile(file, "r").use { raf ->
+                for (candidate in candidates) {
+                    try {
+                        val probe = GcfChunkedCodec.decryptChunk(raf, header, 0, candidate)
+                        Arrays.fill(probe, 0.toByte())
+                        return@use candidate
+                    } catch (_: AEADBadTagException) {
+                        // try next same-profile key
+                    }
+                }
+                null
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun openGcf2DataSourceAuthorized(
+        context: Context,
+        file: File,
+        profile: VaultProfile = activeProfile
+    ): EncryptedMediaDataSource? {
+        if (!isGcf2File(file)) return null
+        val matchedKey = resolveAuthorizedSameProfileKeyForGcf2(context, file, profile)
+            ?: throw AEADBadTagException(
+                "Несовпадение ключа GCM (активен: ${getActiveVaultKeySourceLabel(context)}). Оригинал не изменён; запустите read-only диагностику."
+            )
+        return EncryptedMediaDataSource(file, matchedKey)
+    }
+
     fun encryptFileToVault(context: Context, sourceFile: File, prefix: String = MEDIA_VIDEO): File =
         encryptFileToVaultWithKey(
             context = context,
@@ -736,6 +795,62 @@ object GhostCryptoVault {
             Arrays.fill(iv, 0.toByte())
             return decrypted
         } finally {
+            Arrays.fill(fileBytes, 0.toByte())
+        }
+    }
+
+    /**
+     * Unlocked-session decryption constrained strictly to [profile]'s own keys (unlocked PIN key
+     * and same-profile KeyStore Fallback created before PIN unlock). NEVER crosses MAIN <-> DECOY.
+     */
+    fun decryptToRamAuthorized(
+        context: Context,
+        file: File,
+        profile: VaultProfile = activeProfile
+    ): ByteArray {
+        if (!file.exists()) {
+            throw IOException("Invalid or corrupted GCF file")
+        }
+        val candidates = candidateKeysForProfile(profile).ifEmpty { listOf(getActiveVaultKey(context)) }
+        if (isGcf2File(file)) {
+            val matchedKey = resolveAuthorizedSameProfileKeyForGcf2(context, file, profile)
+                ?: throw AEADBadTagException(
+                    "Несовпадение ключа GCM (активен: ${getActiveVaultKeySourceLabel(context)}). Оригинал не изменён; запустите read-only диагностику."
+                )
+            return GcfChunkedCodec.decryptToBytes(file, matchedKey)
+        }
+        if (file.length() < (MAGIC_HEADER.size + GCM_IV_LEN + 16)) {
+            throw IOException("Invalid or corrupted GCF file")
+        }
+
+        val fileBytes = FileInputStream(file).use { it.readBytes() }
+        val iv = ByteArray(GCM_IV_LEN)
+        try {
+            for (i in MAGIC_HEADER.indices) {
+                if (fileBytes[i] != MAGIC_HEADER[i]) {
+                    throw IOException("Invalid GCF magic header")
+                }
+            }
+            System.arraycopy(fileBytes, MAGIC_HEADER.size, iv, 0, GCM_IV_LEN)
+            val ciphertextOffset = MAGIC_HEADER.size + GCM_IV_LEN
+            val ciphertextSize = fileBytes.size - ciphertextOffset
+
+            var lastAuthEx: AEADBadTagException? = null
+            for (candidate in candidates) {
+                try {
+                    val cipher = Cipher.getInstance(AES_GCM)
+                    cipher.init(Cipher.DECRYPT_MODE, candidate, GCMParameterSpec(GCM_TAG_LEN, iv))
+                    return cipher.doFinal(fileBytes, ciphertextOffset, ciphertextSize)
+                } catch (e: AEADBadTagException) {
+                    lastAuthEx = e
+                }
+            }
+            val activeLabel = getActiveVaultKeySourceLabel(context)
+            throw AEADBadTagException(
+                "Несовпадение ключа GCM (активен: $activeLabel). Оригинал не изменён; запустите read-only диагностику."
+            ).apply { lastAuthEx?.let { initCause(it) } }
+        } finally {
+            Arrays.fill(iv, 0.toByte())
             Arrays.fill(fileBytes, 0.toByte())
         }
     }
@@ -1288,6 +1403,110 @@ object GhostCryptoVault {
     fun createEphemeralShareFile(context: Context, sourceFile: File): File {
         return decryptToEphemeralFile(context, sourceFile)
     }
+
+    fun decryptToEphemeralFileAuthorized(
+        context: Context,
+        sourceFile: File,
+        profile: VaultProfile = activeProfile
+    ): File {
+        if (!sourceFile.exists() || fileLengthInvalid(sourceFile)) {
+            throw IOException("Invalid or corrupted GCF file")
+        }
+        val shareDir = File(context.cacheDir, "ephemeral_shared")
+        if (!shareDir.exists()) shareDir.mkdirs()
+        val isVideo = isVideoFile(sourceFile)
+        val ext = if (isVideo) "mp4" else "bin"
+        val tmpFile = File(shareDir, "ephemeral_${UUID.randomUUID().toString().take(8)}.$ext")
+
+        if (isGcf2File(sourceFile)) {
+            try {
+                val matchedKey = resolveAuthorizedSameProfileKeyForGcf2(context, sourceFile, profile)
+                    ?: throw AEADBadTagException(
+                        "Несовпадение ключа GCM (активен: ${getActiveVaultKeySourceLabel(context)}). Оригинал не изменён; запустите read-only диагностику."
+                    )
+                FileOutputStream(tmpFile).use { fos ->
+                    GcfChunkedCodec.decryptToStream(sourceFile, matchedKey, fos)
+                    fos.fd.sync()
+                }
+                if (!isVideo) {
+                    val headPeek = ByteArray(12)
+                    val read = FileInputStream(tmpFile).use { it.read(headPeek) }
+                    if (read >= 12) {
+                        val realExt = detectMediaExtension(headPeek, isVideo = false)
+                        val renamed = File(shareDir, tmpFile.nameWithoutExtension + "." + realExt)
+                        if (tmpFile.renameTo(renamed)) {
+                            return renamed
+                        }
+                    }
+                }
+                return tmpFile
+            } catch (e: Exception) {
+                shredFile(tmpFile)
+                throw e
+            }
+        }
+
+        val candidates = candidateKeysForProfile(profile).ifEmpty { listOf(getActiveVaultKey(context)) }
+        var lastException: Exception? = null
+        for (candidate in candidates) {
+            var headPeek = ByteArray(0)
+            try {
+                FileInputStream(sourceFile).use { fis ->
+                    val header = ByteArray(MAGIC_HEADER.size)
+                    if (fis.read(header) != MAGIC_HEADER.size || !header.contentEquals(MAGIC_HEADER)) {
+                        throw IOException("Invalid GCF magic header")
+                    }
+                    val iv = ByteArray(GCM_IV_LEN)
+                    if (fis.read(iv) != GCM_IV_LEN) {
+                        throw IOException("Missing GCF IV")
+                    }
+                    val cipher = Cipher.getInstance(AES_GCM)
+                    cipher.init(Cipher.DECRYPT_MODE, candidate, GCMParameterSpec(GCM_TAG_LEN, iv))
+                    Arrays.fill(iv, 0.toByte())
+
+                    CipherInputStream(fis, cipher).use { cis ->
+                        FileOutputStream(tmpFile).use { fos ->
+                            val buffer = ByteArray(16 * 1024)
+                            var read: Int
+                            var capturedHead = false
+                            while (cis.read(buffer).also { read = it } != -1) {
+                                if (!capturedHead && read >= 12) {
+                                    headPeek = buffer.copyOfRange(0, 12)
+                                    capturedHead = true
+                                }
+                                fos.write(buffer, 0, read)
+                            }
+                            Arrays.fill(buffer, 0.toByte())
+                            fos.fd.sync()
+                        }
+                    }
+                }
+                if (!isVideo) {
+                    val realExt = detectMediaExtension(headPeek, isVideo = false)
+                    val renamed = File(shareDir, tmpFile.nameWithoutExtension + "." + realExt)
+                    if (tmpFile.renameTo(renamed)) {
+                        return renamed
+                    }
+                }
+                return tmpFile
+            } catch (e: Exception) {
+                shredFile(tmpFile)
+                lastException = e
+                if (e !is AEADBadTagException && e.cause !is AEADBadTagException) {
+                    throw e
+                }
+            }
+        }
+        throw lastException ?: AEADBadTagException(
+            "Несовпадение ключа GCM (активен: ${getActiveVaultKeySourceLabel(context)})."
+        )
+    }
+
+    fun createEphemeralShareFileAuthorized(
+        context: Context,
+        sourceFile: File,
+        profile: VaultProfile = activeProfile
+    ): File = decryptToEphemeralFileAuthorized(context, sourceFile, profile)
 
     fun createEphemeralShareBytes(context: Context, plainBytes: ByteArray, extension: String = "webp"): File {
         val shareDir = File(context.cacheDir, "ephemeral_shared")

@@ -88,7 +88,7 @@ fun SecretSplitDialog(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                        Icon(Icons.Default.Key, contentDescription = "Split Key", tint = SplitAmber, modifier = Modifier.size(20.dp))
+                        Icon(Icons.Default.Key, contentDescription = "Сплит-ключ", tint = SplitAmber, modifier = Modifier.size(20.dp))
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
                             text = "СПЛИТ-КЛЮЧ GF256",
@@ -358,7 +358,7 @@ fun SecretSplitDialog(
                                         fontSize = 10.sp
                                     )
                                     Row {
-                                        IconButton(onClick = { showRecovered = !showRecovered }, modifier = Modifier.size(36.dp)) {
+                                        IconButton(onClick = { showRecovered = !showRecovered }, modifier = Modifier.size(48.dp)) {
                                             Icon(
                                                 imageVector = if (showRecovered) Icons.Default.VisibilityOff else Icons.Default.Visibility,
                                                 contentDescription = "Показать/скрыть",
@@ -371,7 +371,7 @@ fun SecretSplitDialog(
                                                 SecureClipboard.copySensitive(context, "Zver Recovered Secret", rec)
                                                 onStatusMessage("СЕКРЕТ СКОПИРОВАН (45с)")
                                             },
-                                            modifier = Modifier.size(36.dp)
+                                            modifier = Modifier.size(48.dp)
                                         ) {
                                             Icon(Icons.Default.ContentCopy, contentDescription = "Копировать", tint = SplitGreen, modifier = Modifier.size(16.dp))
                                         }

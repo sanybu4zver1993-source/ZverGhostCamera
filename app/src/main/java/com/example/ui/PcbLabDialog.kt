@@ -142,10 +142,10 @@ fun PcbLabDialog(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.Memory, contentDescription = "PCB Lab", tint = PcbCyan, modifier = Modifier.size(20.dp))
+                        Icon(Icons.Default.Memory, contentDescription = "Лаборатория плат", tint = PcbCyan, modifier = Modifier.size(20.dp))
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = "PCB ЛАБОРАТОРИЯ (ОФФЛАЙН)",
+                            text = "ЛАБОРАТОРИЯ ПЛАТ (ОФФЛАЙН)",
                             color = PcbCyan,
                             fontFamily = FontFamily.Monospace,
                             fontWeight = FontWeight.Bold,
@@ -244,7 +244,7 @@ fun PcbLabDialog(
                                 ) {
                                     Image(
                                         bitmap = previewBmp.asImageBitmap(),
-                                        contentDescription = "PCB Analysis",
+                                        contentDescription = "Анализ платы",
                                         contentScale = ContentScale.Fit,
                                         modifier = Modifier.fillMaxSize()
                                     )

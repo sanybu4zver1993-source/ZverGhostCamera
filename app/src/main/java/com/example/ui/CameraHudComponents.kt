@@ -589,7 +589,7 @@ private fun TopOverflowMenuButton(
             DropdownMenuItem(
                 text = {
                     Text(
-                        if (isGyroEisEnabled) "Gyro-EIS Lite: Вкл" else "Gyro-EIS Lite: Выкл",
+                        if (isGyroEisEnabled) "Стаб. Gyro-EIS: Вкл" else "Стаб. Gyro-EIS: Выкл",
                         color = if (isGyroEisEnabled) NeonCyan else Color.White,
                         fontFamily = FontFamily.Monospace, fontSize = 11.sp
                     )
@@ -625,7 +625,7 @@ private fun TopOverflowMenuButton(
                 onClick = { onDismissMenu(); onOpenPcbLab() }
             )
             DropdownMenuItem(
-                text = { Text("Self-Test диагностика", color = Color.White, fontFamily = FontFamily.Monospace, fontSize = 11.sp) },
+                text = { Text("Самодиагностика", color = Color.White, fontFamily = FontFamily.Monospace, fontSize = 11.sp) },
                 leadingIcon = { Icon(Icons.AutoMirrored.Filled.FactCheck, contentDescription = null, tint = CyberGreen, modifier = Modifier.size(18.dp)) },
                 onClick = { onDismissMenu(); onOpenSelfTest() }
             )
@@ -640,7 +640,7 @@ private fun TopOverflowMenuButton(
                 onClick = { onDismissMenu(); onActivateStealth() }
             )
             DropdownMenuItem(
-                text = { Text("Вика AI и аналитика", color = NeonCyan, fontFamily = FontFamily.Monospace, fontSize = 11.sp) },
+                text = { Text("Вика ИИ и аналитика", color = NeonCyan, fontFamily = FontFamily.Monospace, fontSize = 11.sp) },
                 leadingIcon = { Icon(Icons.Default.Psychology, contentDescription = null, tint = NeonCyan, modifier = Modifier.size(18.dp)) },
                 onClick = { onDismissMenu(); onOpenVikaSheet() }
             )
@@ -952,7 +952,7 @@ private fun CameraToolsDrawer(
                     val intervalLabel = if (timeLapseIntervalMs < 1000L) "${timeLapseIntervalMs}мс" else "${timeLapseIntervalMs / 1000L}с"
                     DrawerTileButton(
                         icon = Icons.Default.VideoStable,
-                        label = "Gyro-EIS\nLite",
+                        label = "Стаб.\nВидео",
                         active = isGyroEisEnabled,
                         accent = NeonCyan,
                         modifier = Modifier.weight(1f).testTag("drawer_eis_toggle"),
@@ -976,7 +976,7 @@ private fun CameraToolsDrawer(
                     )
                     DrawerTileButton(
                         icon = Icons.AutoMirrored.Filled.FactCheck,
-                        label = "Self-\nTest",
+                        label = "Само-\nтест",
                         active = false,
                         accent = CyberGreen,
                         modifier = Modifier.weight(1f).testTag("drawer_selftest_btn"),
@@ -1658,7 +1658,7 @@ internal fun CameraBottomControlDeck(
                     DropdownMenuItem(
                         text = {
                             Text(
-                                "Вика AI и аналитика",
+                                "Вика ИИ и аналитика",
                                 color = NeonCyan,
                                 fontFamily = FontFamily.Monospace,
                                 fontWeight = FontWeight.Bold,
@@ -1701,7 +1701,7 @@ internal fun CameraBottomControlDeck(
                     DropdownMenuItem(
                         text = {
                             Text(
-                                "Photo IQ: ${photoIqProfile.badgeRu}",
+                                "Качество: ${photoIqProfile.badgeRu}",
                                 color = if (photoIqProfile != PhotoIqEngine.PhotoIqProfile.OFF) CyberGreen else Color.White,
                                 fontFamily = FontFamily.Monospace,
                                 fontSize = 11.sp
@@ -1897,7 +1897,7 @@ internal fun SentinelControlCard(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = if (armed) "🛡️ ДОЗОР НА ПОСТУ // $stepLabel" else "🛡️ SENTINEL v5.0 // $stepLabel",
+                    text = if (armed) "🛡️ ДОЗОР НА ПОСТУ // $stepLabel" else "🛡️ ДОЗОР v5.0 // $stepLabel",
                     color = if (armed) CyberRed else NeonCyan,
                     fontFamily = FontFamily.Monospace,
                     fontWeight = FontWeight.Bold,
@@ -2170,7 +2170,7 @@ internal fun CyberVisorControlCard(
             verticalAlignment = Alignment.CenterVertically
         ) {
             val collapsedMetric = when {
-                activeMode == VisorMode.BIO_RPPG && telemetry.estimatedBpm != null -> " • ${telemetry.estimatedBpm} BPM"
+                activeMode == VisorMode.BIO_RPPG && telemetry.estimatedBpm != null -> " • ${telemetry.estimatedBpm} уд/мин"
                 activeMode == VisorMode.IR_BEACON && telemetry.irPeakDetected -> " • ИК!"
                 else -> ""
             }
@@ -2257,7 +2257,7 @@ internal fun CyberVisorControlCard(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            val bpmText = telemetry.estimatedBpm?.let { "$it BPM" } ?: "Калибровка..."
+                            val bpmText = telemetry.estimatedBpm?.let { "$it уд/мин" } ?: "Калибровка..."
                             val hrvText = telemetry.estimatedHrvMs?.let { " • HRV ~${it}мс (6-8с)" } ?: ""
                             val qualPct = (telemetry.signalQuality * 100f).toInt()
                             Text(

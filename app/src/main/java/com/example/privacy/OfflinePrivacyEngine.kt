@@ -13,6 +13,7 @@ import com.google.mlkit.vision.face.FaceDetectorOptions
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.resume
 import kotlin.math.max
 import kotlin.math.min
@@ -77,6 +78,18 @@ object OfflinePrivacyEngine {
         val newLeft = (left0 + dxNorm).coerceIn(0f, 1f - w)
         val newTop = (top0 + dyNorm).coerceIn(0f, 1f - h)
         return RectF(newLeft, newTop, newLeft + w, newTop + h)
+    }
+
+    fun scaleRegionClamped(rect: RectF, factor: Float, minSpan: Float = 0.04f): RectF {
+        val w0 = absRectWidth(rect).coerceIn(minSpan, 1f)
+        val h0 = absRectHeight(rect).coerceIn(minSpan, 1f)
+        val cx = (rect.left + rect.right) * 0.5f
+        val cy = (rect.top + rect.bottom) * 0.5f
+        val nw = (w0 * factor).coerceIn(minSpan, 1f)
+        val nh = (h0 * factor).coerceIn(minSpan, 1f)
+        val newLeft = (cx - nw * 0.5f).coerceIn(0f, 1f - nw)
+        val newTop = (cy - nh * 0.5f).coerceIn(0f, 1f - nh)
+        return RectF(newLeft, newTop, newLeft + nw, newTop + nh)
     }
 
     /**
@@ -170,73 +183,107 @@ object OfflinePrivacyEngine {
     private fun absRectHeight(r: RectF): Float = max(r.top, r.bottom) - min(r.top, r.bottom)
 
     suspend fun detectFacesOffline(bitmap: Bitmap): List<NormalizedRegion> =
-        suspendCancellableCoroutine { cont ->
-            val options = FaceDetectorOptions.Builder()
-                .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_FAST)
-                .setLandmarkMode(FaceDetectorOptions.LANDMARK_MODE_ALL)
-                .enableTracking()
-                .build()
-            val detector = FaceDetection.getClient(options)
-            val input = InputImage.fromBitmap(bitmap, 0)
-            val w = bitmap.width.toFloat().coerceAtLeast(1f)
-            val h = bitmap.height.toFloat().coerceAtLeast(1f)
-
-            detector.process(input)
-                .addOnSuccessListener { faces ->
-                    val list = faces.mapIndexed { idx, f ->
-                        val b = f.boundingBox
-                        NormalizedRegion(
-                            id = "face_$idx",
-                            rect = RectF(
-                                (b.left / w).coerceIn(0f, 1f),
-                                (b.top / h).coerceIn(0f, 1f),
-                                (b.right / w).coerceIn(0f, 1f),
-                                (b.bottom / h).coerceIn(0f, 1f)
-                            ),
-                            kind = RegionKind.FACE,
-                            rollDeg = f.headEulerAngleZ
-                        )
-                    }
-                    detector.close()
-                    if (cont.isActive) cont.resume(list)
+        withTimeoutOrNull(2_000L) {
+            suspendCancellableCoroutine { cont ->
+                val detector = try {
+                    val options = FaceDetectorOptions.Builder()
+                        .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_FAST)
+                        .setLandmarkMode(FaceDetectorOptions.LANDMARK_MODE_ALL)
+                        .enableTracking()
+                        .build()
+                    FaceDetection.getClient(options)
+                } catch (_: Throwable) {
+                    if (cont.isActive) cont.resume(emptyList())
+                    return@suspendCancellableCoroutine
                 }
-                .addOnFailureListener {
-                    detector.close()
+                cont.invokeOnCancellation { try { detector.close() } catch (_: Throwable) {} }
+                try {
+                    val input = InputImage.fromBitmap(bitmap, 0)
+                    val w = bitmap.width.toFloat().coerceAtLeast(1f)
+                    val h = bitmap.height.toFloat().coerceAtLeast(1f)
+
+                    detector.process(input)
+                        .addOnSuccessListener { faces ->
+                            val list = faces.mapIndexed { idx, f ->
+                                val b = f.boundingBox
+                                NormalizedRegion(
+                                    id = "face_$idx",
+                                    rect = RectF(
+                                        (b.left / w).coerceIn(0f, 1f),
+                                        (b.top / h).coerceIn(0f, 1f),
+                                        (b.right / w).coerceIn(0f, 1f),
+                                        (b.bottom / h).coerceIn(0f, 1f)
+                                    ),
+                                    kind = RegionKind.FACE,
+                                    rollDeg = f.headEulerAngleZ
+                                )
+                            }
+                            try { detector.close() } catch (_: Throwable) {}
+                            if (cont.isActive) cont.resume(list)
+                        }
+                        .addOnFailureListener {
+                            try { detector.close() } catch (_: Throwable) {}
+                            if (cont.isActive) cont.resume(emptyList())
+                        }
+                        .addOnCanceledListener {
+                            try { detector.close() } catch (_: Throwable) {}
+                            if (cont.isActive) cont.resume(emptyList())
+                        }
+                } catch (_: Throwable) {
+                    try { detector.close() } catch (_: Throwable) {}
                     if (cont.isActive) cont.resume(emptyList())
                 }
-        }
+            }
+        } ?: emptyList()
 
     suspend fun detectTextWithContentOffline(bitmap: Bitmap): Pair<List<Pair<NormalizedRegion, String>>, String> =
-        suspendCancellableCoroutine { cont ->
-            val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
-            val input = InputImage.fromBitmap(bitmap, 0)
-            val w = bitmap.width.toFloat().coerceAtLeast(1f)
-            val h = bitmap.height.toFloat().coerceAtLeast(1f)
-
-            recognizer.process(input)
-                .addOnSuccessListener { visionText ->
-                    val entries = visionText.textBlocks.mapIndexedNotNull { idx, block ->
-                        val b = block.boundingBox ?: return@mapIndexedNotNull null
-                        val region = NormalizedRegion(
-                            id = "txt_$idx",
-                            rect = RectF(
-                                (b.left / w).coerceIn(0f, 1f),
-                                (b.top / h).coerceIn(0f, 1f),
-                                (b.right / w).coerceIn(0f, 1f),
-                                (b.bottom / h).coerceIn(0f, 1f)
-                            ),
-                            kind = RegionKind.TEXT
-                        )
-                        region to block.text
-                    }
-                    recognizer.close()
-                    if (cont.isActive) cont.resume(Pair(entries, visionText.text))
+        withTimeoutOrNull(2_000L) {
+            suspendCancellableCoroutine { cont ->
+                val recognizer = try {
+                    TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+                } catch (_: Throwable) {
+                    if (cont.isActive) cont.resume(Pair(emptyList(), ""))
+                    return@suspendCancellableCoroutine
                 }
-                .addOnFailureListener {
-                    recognizer.close()
+                cont.invokeOnCancellation { try { recognizer.close() } catch (_: Throwable) {} }
+                try {
+                    val input = InputImage.fromBitmap(bitmap, 0)
+                    val w = bitmap.width.toFloat().coerceAtLeast(1f)
+                    val h = bitmap.height.toFloat().coerceAtLeast(1f)
+
+                    recognizer.process(input)
+                        .addOnSuccessListener { visionText ->
+                            val entries = visionText.textBlocks.mapIndexedNotNull { idx, block ->
+                                val b = block.boundingBox ?: return@mapIndexedNotNull null
+                                val region = NormalizedRegion(
+                                    id = "txt_$idx",
+                                    rect = RectF(
+                                        (b.left / w).coerceIn(0f, 1f),
+                                        (b.top / h).coerceIn(0f, 1f),
+                                        (b.right / w).coerceIn(0f, 1f),
+                                        (b.bottom / h).coerceIn(0f, 1f)
+                                    ),
+                                    kind = RegionKind.TEXT
+                                )
+                                region to block.text
+                            }
+                            try { recognizer.close() } catch (_: Throwable) {}
+                            if (cont.isActive) cont.resume(Pair(entries, visionText.text))
+                        }
+                        .addOnFailureListener {
+                            try { recognizer.close() } catch (_: Throwable) {}
+                            if (cont.isActive) cont.resume(Pair(emptyList(), ""))
+                        }
+                        .addOnCanceledListener {
+                            try { recognizer.close() } catch (_: Throwable) {}
+                            if (cont.isActive) cont.resume(Pair(emptyList(), ""))
+                        }
+                } catch (_: Throwable) {
+                    try { recognizer.close() } catch (_: Throwable) {}
                     if (cont.isActive) cont.resume(Pair(emptyList(), ""))
                 }
-        }
+            }
+        } ?: Pair(emptyList(), "")
 
     suspend fun detectTextOffline(bitmap: Bitmap): Pair<List<NormalizedRegion>, String> {
         val (entries, raw) = detectTextWithContentOffline(bitmap)

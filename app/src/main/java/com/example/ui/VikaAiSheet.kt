@@ -86,7 +86,8 @@ fun VikaAiSheet(
     val transportConfig by ByokManager.transportConfigFlow.collectAsState()
     val contextMemoryEnabled by ByokManager.contextMemoryEnabledFlow.collectAsState()
 
-    val hasMediaSource = externalBitmap != null || externalVideoFile != null || onCaptureTwoStageFrame != null || onCaptureLiveFrame != null
+    val safeExternalBitmap = externalBitmap?.takeIf { !it.isRecycled }
+    val hasMediaSource = safeExternalBitmap != null || externalVideoFile != null || onCaptureTwoStageFrame != null || onCaptureLiveFrame != null
     var frameMode by remember {
         mutableStateOf(if (hasMediaSource) AiFrameMode.SYMBIOSIS_CROP else AiFrameMode.TEXT_ONLY)
     }
@@ -120,7 +121,11 @@ fun VikaAiSheet(
             )
         )
     }
-    val isOnlineNow = remember(activeTab, isGenerating, hasKey) { GeminiByokClient.isNetworkOnline(context) }
+    var isOnlineNow by remember { mutableStateOf(GeminiByokClient.isNetworkOnline(context)) }
+
+    LaunchedEffect(activeTab, isGenerating, hasKey) {
+        isOnlineNow = withContext(Dispatchers.IO) { GeminiByokClient.isNetworkOnline(context) }
+    }
 
     LaunchedEffect(Unit) {
         withContext(Dispatchers.IO) {
@@ -128,10 +133,12 @@ fun VikaAiSheet(
             val snap = VaultAnalytics.captureSnapshot(context)
             val sb = ByokManager.isStrongBoxSupported(context)
             val orbot = ByokManager.hasOrbotInstalled(context)
+            val online = GeminiByokClient.isNetworkOnline(context)
             withContext(Dispatchers.Main) {
                 localSnap = snap
                 isStrongBoxSupported = sb
                 isOrbotInstalled = orbot
+                isOnlineNow = online
             }
         }
     }
@@ -174,6 +181,7 @@ fun VikaAiSheet(
         fallbackReason: String?,
         includeImage: Boolean = true,
         precomputedReport: LocalSymbiosisCvEngine.SymbiosisReport? = null,
+        precomputedVideoSummary: Triple<Int, Boolean, List<VideoKeyframeExtractor.KeyframeCvSummary>>? = null,
         systemOverride: String? = null
     ) {
         val t0 = System.currentTimeMillis()
@@ -181,28 +189,54 @@ fun VikaAiSheet(
         try {
             val intent = LocalSymbiosisCvEngine.classifyOfflineIntent(userTask, systemOverride)
             val needFrameAnalysis = includeImage && !LocalSymbiosisCvEngine.isSystemKnowledgeIntent(intent)
+            val activeExtBmp = externalBitmap?.takeIf { !it.isRecycled }
+
+            var videoReportOut: String? = null
             val report: LocalSymbiosisCvEngine.SymbiosisReport? = when {
                 !needFrameAnalysis -> null
+                externalVideoFile != null -> {
+                    val (durSec, trimmed, summaries, lead) = if (precomputedVideoSummary != null) {
+                        Tuple4(
+                            precomputedVideoSummary.first,
+                            precomputedVideoSummary.second,
+                            precomputedVideoSummary.third,
+                            precomputedReport
+                        )
+                    } else {
+                        withContext(Dispatchers.IO) {
+                            val pkg = VideoKeyframeExtractor.extractForAi(
+                                videoFile = externalVideoFile,
+                                extractBestRoiCrop = false,
+                                applyAntiGlareIfDark = true
+                            )
+                            pkg.keyframes.forEach { Arrays.fill(it.bytes, 0.toByte()) }
+                            pkg.focusCropBytes?.let { Arrays.fill(it, 0.toByte()) }
+                            Tuple4(pkg.durationSec, pkg.wasLongVideoTrimmed, pkg.keyframeSummaries, pkg.leadReport)
+                        }
+                    }
+                    videoReportOut = withContext(Dispatchers.Default) {
+                        VideoKeyframeExtractor.aggregateVideoTimelineReport(
+                            durationSec = durSec,
+                            wasLongVideoTrimmed = trimmed,
+                            summaries = summaries,
+                            leadReport = lead,
+                            userTask = userTask,
+                            fallbackReason = fallbackReason,
+                            systemPrompt = systemOverride
+                        )
+                    }
+                    lead
+                }
                 precomputedReport != null -> precomputedReport
-                externalBitmap != null -> withContext(Dispatchers.Default) {
+                activeExtBmp != null -> withContext(Dispatchers.Default) {
                     LocalSymbiosisCvEngine.analyzeSymbiosis(
-                        bitmap = externalBitmap,
+                        bitmap = activeExtBmp,
                         includeForegroundCoverage = true
                     )
                 }
-                externalVideoFile != null -> withContext(Dispatchers.IO) {
-                    val pkg = VideoKeyframeExtractor.extractForAi(
-                        videoFile = externalVideoFile,
-                        extractBestRoiCrop = false,
-                        applyAntiGlareIfDark = true
-                    )
-                    pkg.keyframes.forEach { Arrays.fill(it.bytes, 0.toByte()) }
-                    pkg.focusCropBytes?.let { Arrays.fill(it, 0.toByte()) }
-                    pkg.leadReport
-                }
                 onCaptureOfflineBitmap != null -> {
                     capturedOfflineBmp = onCaptureOfflineBitmap.invoke()
-                    capturedOfflineBmp?.let { bmp ->
+                    capturedOfflineBmp?.takeIf { !it.isRecycled }?.let { bmp ->
                         withContext(Dispatchers.Default) {
                             LocalSymbiosisCvEngine.analyzeSymbiosis(bitmap = bmp, includeForegroundCoverage = true)
                         }
@@ -211,7 +245,7 @@ fun VikaAiSheet(
                 else -> null
             }
 
-            val textOut = withContext(Dispatchers.Default) {
+            val textOut = videoReportOut ?: withContext(Dispatchers.Default) {
                 if (report != null) {
                     LocalSymbiosisCvEngine.buildOfflineVikaReport(report, userTask, fallbackReason, systemOverride)
                 } else {
@@ -229,20 +263,25 @@ fun VikaAiSheet(
                     modelId = "6 нейросетей офлайн",
                     userTask = userTask.ifBlank { "Анализ малипусиками" },
                     replyText = textOut,
-                    hadImage = report != null,
+                    hadImage = videoReportOut != null || report != null,
                     latencyMs = System.currentTimeMillis() - t0,
                     totalTokens = 0,
                     isError = false,
-                    engineBadge = if (report != null) "⚡ МАЛИПУСИКИ (ОФЛАЙН)" else "⚡ ВИКА ОФЛАЙН (0 БАЙТ)"
+                    engineBadge = when {
+                        videoReportOut != null -> "⚡ МАЛИПУСИКИ • ВИДЕО (ОФЛАЙН)"
+                        report != null -> "⚡ МАЛИПУСИКИ (ОФЛАЙН)"
+                        else -> "⚡ ВИКА ОФЛАЙН (0 БАЙТ)"
+                    }
                 )
             )
             refreshTelemetryAsync()
-        } catch (e: Exception) {
+        } catch (t: Throwable) {
+            if (t is kotlinx.coroutines.CancellationException) throw t
             ByokManager.addChatEntry(
                 ByokManager.AiChatEntry(
                     modelId = "6 нейросетей офлайн",
                     userTask = userTask,
-                    replyText = "Ошибка локальных малипусиков: ${e.message}",
+                    replyText = "Ошибка локальных малипусиков: ${t.message ?: t.javaClass.simpleName}",
                     hadImage = false,
                     latencyMs = System.currentTimeMillis() - t0,
                     totalTokens = 0,
@@ -269,6 +308,8 @@ fun VikaAiSheet(
             var isolatedTempBmp: Bitmap? = null
             val allBuffers = mutableListOf<ByteArray>()
             var cachedLocalReport: LocalSymbiosisCvEngine.SymbiosisReport? = null
+            var cachedVideoSummary: Triple<Int, Boolean, List<VideoKeyframeExtractor.KeyframeCvSummary>>? = null
+            val activeExternalBitmap = externalBitmap?.takeIf { !it.isRecycled }
 
             try {
                 if (forceLocalOnly) {
@@ -326,23 +367,27 @@ fun VikaAiSheet(
                                 extraCrops.add(cb to vidPkg.focusCropMimeType)
                             }
                             cachedLocalReport = vidPkg.leadReport
-                            val cvDossier = vidPkg.leadReport?.let {
-                                LocalSymbiosisCvEngine.buildCompactGeminiDossier(it)
-                            }.orEmpty()
-                            val trimNote = if (vidPkg.wasLongVideoTrimmed) {
-                                " (длинный ролик ${vidPkg.durationSec}с -> взято ${vidPkg.keyframes.size} ключевых кадров до лимита)"
-                            } else {
-                                " (${vidPkg.durationSec}с, ${vidPkg.keyframes.size} ключевых кадров)"
-                            }
-                            dossierNote = "\n[ВИДЕО-АНАЛИЗ$trimNote]\n$cvDossier"
+                            cachedVideoSummary = Triple(
+                                vidPkg.durationSec,
+                                vidPkg.wasLongVideoTrimmed,
+                                vidPkg.keyframeSummaries
+                            )
+                            val videoDossier = VideoKeyframeExtractor.buildCompactVideoGeminiDossier(
+                                durationSec = vidPkg.durationSec,
+                                wasLongVideoTrimmed = vidPkg.wasLongVideoTrimmed,
+                                summaries = vidPkg.keyframeSummaries,
+                                leadReport = vidPkg.leadReport
+                            )
+                            dossierNote = "\n$videoDossier"
                             engineBadge = "ОБЛАКО + 🎬 ВИДЕО (${vidPkg.keyframes.size}к)"
                             labelSuffix = " (видео ${vidPkg.durationSec}с)"
-                        } else if (externalBitmap != null) {
+                        } else if (activeExternalBitmap != null) {
+                            val extBmp = activeExternalBitmap
                             when (frameMode) {
                                 AiFrameMode.FULL_ONLY -> {
                                     val proc = withContext(Dispatchers.Default) {
                                         ExifStripper.processBitmapClean(
-                                            sourceBitmap = externalBitmap,
+                                            sourceBitmap = extBmp,
                                             recycleSource = false,
                                             preset = ExifStripper.CompressionPreset.BALANCED,
                                             antiPrnu = false,
@@ -355,7 +400,7 @@ fun VikaAiSheet(
                                 }
                                 AiFrameMode.BG_ISOLATE -> {
                                     val iso = withContext(Dispatchers.Default) {
-                                        LocalSymbiosisCvEngine.isolateForegroundPersonClean(externalBitmap, blurBackground = true)
+                                        LocalSymbiosisCvEngine.isolateForegroundPersonClean(extBmp, blurBackground = true)
                                     }
                                     isolatedTempBmp = iso.bitmap
                                     val proc = withContext(Dispatchers.Default) {
@@ -370,7 +415,7 @@ fun VikaAiSheet(
                                     imageBytes = proc.cleanBytes.also { allBuffers.add(it) }
                                     mimeType = if (proc.isWebP) "image/webp" else "image/jpeg"
                                     val report = withContext(Dispatchers.Default) {
-                                        LocalSymbiosisCvEngine.analyzeSymbiosis(externalBitmap, false)
+                                        LocalSymbiosisCvEngine.analyzeSymbiosis(extBmp, false)
                                     }
                                     cachedLocalReport = report
                                     dossierNote = "\n${LocalSymbiosisCvEngine.buildCompactGeminiDossier(report)}" +
@@ -381,7 +426,7 @@ fun VikaAiSheet(
                                 AiFrameMode.SYMBIOSIS_CROP -> {
                                     val proc = withContext(Dispatchers.Default) {
                                         ExifStripper.processBitmapClean(
-                                            sourceBitmap = externalBitmap,
+                                            sourceBitmap = extBmp,
                                             recycleSource = false,
                                             preset = ExifStripper.CompressionPreset.BALANCED,
                                             antiPrnu = false,
@@ -391,7 +436,7 @@ fun VikaAiSheet(
                                     imageBytes = proc.cleanBytes.also { allBuffers.add(it) }
                                     mimeType = if (proc.isWebP) "image/webp" else "image/jpeg"
                                     val report = withContext(Dispatchers.Default) {
-                                        LocalSymbiosisCvEngine.analyzeSymbiosis(externalBitmap, false)
+                                        LocalSymbiosisCvEngine.analyzeSymbiosis(extBmp, false)
                                     }
                                     cachedLocalReport = report
                                     dossierNote = "\n${LocalSymbiosisCvEngine.buildCompactGeminiDossier(report)}"
@@ -399,7 +444,7 @@ fun VikaAiSheet(
                                     if (roi != null) {
                                         val cropRes = withContext(Dispatchers.Default) {
                                             ExifStripper.extractRegionCropClean(
-                                                sourceBitmap = externalBitmap,
+                                                sourceBitmap = extBmp,
                                                 normalizedRect = roi,
                                                 paddingRatio = 0.40f,
                                                 applyAntiGlare = true,
@@ -568,6 +613,7 @@ fun VikaAiSheet(
                                 fallbackReason = "Облако перегружено/недоступно: ${msg.take(45)}",
                                 includeImage = includeImage,
                                 precomputedReport = cachedLocalReport,
+                                precomputedVideoSummary = cachedVideoSummary,
                                 systemOverride = systemOverride
                             )
                             return@launch
@@ -777,7 +823,7 @@ fun VikaAiSheet(
                             hasKey = hasKey,
                             isOnlineNow = isOnlineNow,
                             hasMediaSource = hasMediaSource,
-                            externalBitmap = externalBitmap,
+                            externalBitmap = safeExternalBitmap,
                             externalVideoFile = externalVideoFile,
                             frameMode = frameMode,
                             onFrameModeChange = { frameMode = it },
@@ -878,3 +924,10 @@ fun VikaAiSheet(
         }
     }
 }
+
+private data class Tuple4<A, B, C, D>(
+    val first: A,
+    val second: B,
+    val third: C,
+    val fourth: D
+)

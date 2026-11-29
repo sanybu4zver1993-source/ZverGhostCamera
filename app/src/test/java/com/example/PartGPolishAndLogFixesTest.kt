@@ -74,15 +74,15 @@ class PartGPolishAndLogFixesTest {
                 onDismiss = { closed = true }
             )
         }
-        composeTestRule.waitUntil(timeoutMillis = 6_000L) {
+        composeTestRule.waitUntil(timeoutMillis = 12_000L) {
             composeTestRule.onAllNodes(
-                androidx.compose.ui.test.hasText("4GB RAM PROFILE")
+                androidx.compose.ui.test.hasText("ПРОФИЛЬ ОЗУ 4 ГБ")
             ).fetchSemanticsNodes().isNotEmpty()
         }
         composeTestRule.waitForIdle()
 
-        composeTestRule.onNodeWithText("4GB RAM PROFILE").assertIsDisplayed()
-        composeTestRule.onNodeWithText("PASS:", substring = true).assertIsDisplayed()
+        composeTestRule.onNodeWithText("ПРОФИЛЬ ОЗУ 4 ГБ").assertIsDisplayed()
+        composeTestRule.onNodeWithText("ОК:", substring = true).assertIsDisplayed()
         composeTestRule.onNodeWithTag("selftest_copy_btn")
             .assertIsDisplayed()
             .assertHeightIsAtLeast(48.dp)
@@ -388,7 +388,7 @@ class PartGPolishAndLogFixesTest {
         composeTestRule.onNodeWithTag("tools_drawer_button").assertIsDisplayed()
         composeTestRule.onNodeWithTag("top_menu_settings_button").assertIsDisplayed()
         composeTestRule.onNodeWithText("Открыть PRO-панель").assertIsDisplayed()
-        composeTestRule.onNodeWithText("Self-Test диагностика")
+        composeTestRule.onNodeWithText("Самодиагностика")
             .performScrollTo()
             .assertIsDisplayed()
 

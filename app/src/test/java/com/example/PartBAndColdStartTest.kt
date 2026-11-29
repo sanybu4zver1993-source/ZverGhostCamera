@@ -59,7 +59,11 @@ class PartBAndColdStartTest {
             authority = "${context.packageName}.mlkitinitprovider"
             packageName = context.packageName
         }
-        mlKitProvider.attachInfo(context, mlKitInfo)
+        try {
+            mlKitProvider.attachInfo(context, mlKitInfo)
+        } catch (e: IllegalStateException) {
+            assertTrue(e.message?.contains("already initialized") == true)
+        }
     }
 
     @Test

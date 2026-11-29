@@ -84,6 +84,7 @@ private enum class VaultTab {
 @Composable
 fun GhostVaultDialog(
     forceSetupFlow: Boolean = false,
+    initialUnlockedProfile: GhostCryptoVault.VaultProfile? = null,
     onDismiss: () -> Unit,
     onVaultUpdated: () -> Unit
 ) {
@@ -96,7 +97,7 @@ fun GhostVaultDialog(
     var setupMainPin by remember { mutableStateOf(charArrayOf()) }
     var setupDecoyPin by remember { mutableStateOf<CharArray?>(null) }
 
-    var unlockedProfile by remember { mutableStateOf<GhostCryptoVault.VaultProfile?>(null) }
+    var unlockedProfile by remember { mutableStateOf(initialUnlockedProfile) }
     var enteredPinChars by remember { mutableStateOf(charArrayOf()) }
     var pinErrorText by remember { mutableStateOf<String?>(null) }
     var lockoutRemainingSec by remember { mutableStateOf(0) }
@@ -115,6 +116,8 @@ fun GhostVaultDialog(
     }
 
     var vaultFiles by remember { mutableStateOf(emptyList<File>()) }
+    var isVaultLoading by remember { mutableStateOf(false) }
+    var hasLoadedVaultOnce by remember { mutableStateOf(false) }
     var vaultIndexMap by remember { mutableStateOf(emptyMap<String, VaultIndexEngine.VaultItemMeta>()) }
     var searchQuery by remember { mutableStateOf("") }
     var filterType by remember { mutableStateOf(VaultIndexEngine.VaultFilterType.ALL) }
@@ -161,7 +164,7 @@ fun GhostVaultDialog(
         val configured = withContext(Dispatchers.IO) {
             GhostCryptoVault.isConfigured(context)
         }
-        inSetupFlow = forceSetupFlow || !configured
+        inSetupFlow = forceSetupFlow || (!configured && initialUnlockedProfile == null)
         isConfigLoaded = true
     }
 
@@ -189,36 +192,42 @@ fun GhostVaultDialog(
     }
 
     fun refreshFiles() {
+        isVaultLoading = true
         scope.launch {
-            val (files, idxMap, ram, monoTuple) = withContext(Dispatchers.IO) {
-                val prof = GhostCryptoVault.activeProfile
-                val purged = VaultIndexEngine.purgeExpiredFiles(context, prof)
-                val f = GhostCryptoVault.listVaultFiles(context, prof)
-                val idx = VaultIndexEngine.loadIndex(context, prof)
-                val r = GhostCryptoVault.listRamShots()
-                val vol = if (prof == GhostCryptoVault.VaultProfile.MAIN) {
-                    MonoVaultEngine.VolumeType.MASTER
-                } else {
-                    MonoVaultEngine.VolumeType.DECOY
+            try {
+                val (files, idxMap, ram, monoTuple) = withContext(Dispatchers.IO) {
+                    val prof = GhostCryptoVault.activeProfile
+                    val purged = VaultIndexEngine.purgeExpiredFiles(context, prof)
+                    val f = GhostCryptoVault.listVaultFiles(context, prof)
+                    val idx = VaultIndexEngine.loadIndex(context, prof)
+                    val r = GhostCryptoVault.listRamShots()
+                    val vol = if (prof == GhostCryptoVault.VaultProfile.MAIN) {
+                        MonoVaultEngine.VolumeType.MASTER
+                    } else {
+                        MonoVaultEngine.VolumeType.DECOY
+                    }
+                    val m = MonoVaultEngine.listRecords(context, vol)
+                    val mStats = MonoVaultEngine.getZoneStats(context, vol)
+                    listOf(f, idx, r, Triple(m, purged, mStats))
                 }
-                val m = MonoVaultEngine.listRecords(context, vol)
-                val mStats = MonoVaultEngine.getZoneStats(context, vol)
-                listOf(f, idx, r, Triple(m, purged, mStats))
+                @Suppress("UNCHECKED_CAST")
+                vaultFiles = files as List<File>
+                @Suppress("UNCHECKED_CAST")
+                vaultIndexMap = idxMap as Map<String, VaultIndexEngine.VaultItemMeta>
+                @Suppress("UNCHECKED_CAST")
+                ramShots = ram as List<GhostCryptoVault.RamShot>
+                @Suppress("UNCHECKED_CAST")
+                val triple = monoTuple as Triple<List<MonoVaultEngine.StoredRecord>, Int, MonoVaultEngine.ZoneStats>
+                monoRecords = triple.first
+                monoStats = triple.third
+                if (triple.second > 0) {
+                    statusMessage = "⏳ АВТО-ШРЕДЕР TTL: УНИЧТОЖЕНО ${triple.second} ФАЙЛ(ОВ)"
+                }
+                onVaultUpdated()
+            } finally {
+                isVaultLoading = false
+                hasLoadedVaultOnce = true
             }
-            @Suppress("UNCHECKED_CAST")
-            vaultFiles = files as List<File>
-            @Suppress("UNCHECKED_CAST")
-            vaultIndexMap = idxMap as Map<String, VaultIndexEngine.VaultItemMeta>
-            @Suppress("UNCHECKED_CAST")
-            ramShots = ram as List<GhostCryptoVault.RamShot>
-            @Suppress("UNCHECKED_CAST")
-            val triple = monoTuple as Triple<List<MonoVaultEngine.StoredRecord>, Int, MonoVaultEngine.ZoneStats>
-            monoRecords = triple.first
-            monoStats = triple.third
-            if (triple.second > 0) {
-                statusMessage = "⏳ АВТО-ШРЕДЕР TTL: УНИЧТОЖЕНО ${triple.second} ФАЙЛ(ОВ)"
-            }
-            onVaultUpdated()
         }
     }
 
@@ -348,13 +357,13 @@ fun GhostVaultDialog(
                     } else 0
                 }
                 inSetupFlow = false
+                isVaultLoading = true
                 unlockedProfile = GhostCryptoVault.VaultProfile.MAIN
                 statusMessage = if (seededCount > 0) {
                     "КЛЮЧИ PBKDF2 АКТИВНЫ + $seededCount ПРИМАНКИ В DECOY"
                 } else {
                     "КЛЮЧИ PBKDF2 И КОНТУРЫ ЗАЩИТЫ АКТИВНЫ"
                 }
-                refreshFiles()
             } finally {
                 isPinBusy = false
             }
@@ -430,7 +439,7 @@ fun GhostVaultDialog(
                         .padding(18.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    Icon(Icons.Default.Shield, contentDescription = "Setup", tint = CyberGreen, modifier = Modifier.size(34.dp))
+                    Icon(Icons.Default.Shield, contentDescription = "Настройка сейфа", tint = CyberGreen, modifier = Modifier.size(34.dp))
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
                         text = when (setupStep) {
@@ -541,7 +550,7 @@ fun GhostVaultDialog(
                         .padding(18.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    Icon(Icons.Default.Lock, contentDescription = "Lock", tint = CyberGreen, modifier = Modifier.size(34.dp))
+                    Icon(Icons.Default.Lock, contentDescription = "Ввод ПИН-кода", tint = CyberGreen, modifier = Modifier.size(34.dp))
                     Spacer(modifier = Modifier.height(8.dp))
                     Text("ВВЕДИ ПИН СЕЙФА", color = CyberGreen, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 14.sp)
                     Text(
@@ -611,13 +620,13 @@ fun GhostVaultDialog(
                                         }
                                         when (outcome) {
                                             GhostCryptoVault.UnlockOutcome.MAIN -> {
+                                                isVaultLoading = true
                                                 unlockedProfile = GhostCryptoVault.VaultProfile.MAIN
-                                                refreshFiles()
                                             }
                                             GhostCryptoVault.UnlockOutcome.DECOY,
                                             GhostCryptoVault.UnlockOutcome.DURESS_WIPED -> {
+                                                isVaultLoading = true
                                                 unlockedProfile = GhostCryptoVault.VaultProfile.DECOY
-                                                refreshFiles()
                                             }
                                             GhostCryptoVault.UnlockOutcome.INVALID -> {
                                                 val fails = ZverPrefs.incrementFailedPinAttempts(context)
@@ -628,8 +637,8 @@ fun GhostVaultDialog(
                                                         MonoVaultEngine.cryptoShredMonolith(context)
                                                     }
                                                     ZverPrefs.resetFailedPinAttempts(context)
+                                                    isVaultLoading = true
                                                     unlockedProfile = GhostCryptoVault.VaultProfile.DECOY
-                                                    refreshFiles()
                                                 } else {
                                                     val until = ZverPrefs.getLockoutUntilMs(context)
                                                     val rem = ((until - System.currentTimeMillis()) / 1000L).toInt()
@@ -673,7 +682,7 @@ fun GhostVaultDialog(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.LockOpen, contentDescription = "Unlocked", tint = CyberGreen, modifier = Modifier.size(18.dp))
+                            Icon(Icons.Default.LockOpen, contentDescription = "Сейф открыт", tint = CyberGreen, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
                                 text = if (unlockedProfile == GhostCryptoVault.VaultProfile.MAIN) "СХРОН: БОЕВОЙ (MAIN)" else "СХРОН: ПРИКРЫТИЕ (DECOY)",
@@ -707,7 +716,7 @@ fun GhostVaultDialog(
                                 },
                                 modifier = Modifier.size(48.dp).testTag("vault_close_btn")
                             ) {
-                                Icon(Icons.Default.Close, contentDescription = "Close", tint = CyberMuted)
+                                Icon(Icons.Default.Close, contentDescription = "Закрыть", tint = CyberMuted)
                             }
                         }
                     }
@@ -720,9 +729,10 @@ fun GhostVaultDialog(
                                 .padding(bottom = 6.dp),
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
+                            val diskCountStr = if (isVaultLoading && !hasLoadedVaultOnce) "…" else vaultFiles.size.toString()
                             val diskSel = activeTab == VaultTab.DISK
                             Text(
-                                text = ".GCF (${vaultFiles.size})",
+                                text = ".GCF ($diskCountStr)",
                                 color = if (diskSel) Color.Black else CyberMuted,
                                 fontFamily = FontFamily.Monospace,
                                 fontWeight = FontWeight.Bold,
@@ -752,9 +762,10 @@ fun GhostVaultDialog(
                                     .clickable { activeTab = VaultTab.RAM }
                                     .padding(vertical = 6.dp)
                             )
+                            val monoCountStr = if (isVaultLoading && !hasLoadedVaultOnce) "…" else monoRecords.size.toString()
                             val monoSel = activeTab == VaultTab.MONOLITH
                             Text(
-                                text = "МОНОЛИТ (${monoRecords.size})",
+                                text = "МОНОЛИТ ($monoCountStr)",
                                 color = if (monoSel) Color.Black else CyberAmber,
                                 fontFamily = FontFamily.Monospace,
                                 fontWeight = FontWeight.Bold,
@@ -880,7 +891,7 @@ fun GhostVaultDialog(
                                                     isDecrypting = true
                                                     try {
                                                         decryptedVideoFile = withContext(Dispatchers.IO) {
-                                                            GhostCryptoVault.decryptToEphemeralFile(context, selectedFile!!)
+                                                            GhostCryptoVault.decryptToEphemeralFileAuthorized(context, selectedFile!!)
                                                         }
                                                         showVikaAi = true
                                                     } catch (e: Exception) {
@@ -898,9 +909,9 @@ fun GhostVaultDialog(
                                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
                                         modifier = Modifier.testTag("vault_open_vika_ai")
                                     ) {
-                                        Icon(Icons.Default.Psychology, contentDescription = "Вика AI", modifier = Modifier.size(14.dp), tint = CyberGreen)
+                                        Icon(Icons.Default.Psychology, contentDescription = "Вика ИИ", modifier = Modifier.size(14.dp), tint = CyberGreen)
                                         Spacer(modifier = Modifier.width(4.dp))
-                                        Text("ВИКА AI", fontFamily = FontFamily.Monospace, fontSize = 10.sp, color = CyberGreen)
+                                        Text("ВИКА ИИ", fontFamily = FontFamily.Monospace, fontSize = 10.sp, color = CyberGreen)
                                     }
                                 }
 
@@ -947,7 +958,7 @@ fun GhostVaultDialog(
                                                     ?: (selectedRamId?.let { id -> ramShots.firstOrNull { it.id == id }?.isVideo } ?: false)
                                                 val shareTmp = withContext(Dispatchers.IO) {
                                                     when {
-                                                        selectedFile != null -> GhostCryptoVault.createEphemeralShareFile(context, selectedFile!!)
+                                                        selectedFile != null -> GhostCryptoVault.createEphemeralShareFileAuthorized(context, selectedFile!!)
                                                         selectedMonoId != null -> {
                                                             val bytes = decryptedRawBytes ?: throw IllegalStateException("Блок монолита не расшифрован")
                                                             val ext = GhostCryptoVault.detectMediaExtension(bytes, isVideo = false)
@@ -984,7 +995,7 @@ fun GhostVaultDialog(
                                     shape = RoundedCornerShape(6.dp),
                                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
                                 ) {
-                                    Icon(Icons.Default.Share, contentDescription = "Share", modifier = Modifier.size(14.dp), tint = CyberGreen)
+                                    Icon(Icons.Default.Share, contentDescription = "Поделиться", modifier = Modifier.size(14.dp), tint = CyberGreen)
                                     Spacer(modifier = Modifier.width(4.dp))
                                     Text("ОТПРАВИТЬ", fontFamily = FontFamily.Monospace, fontSize = 10.sp, color = CyberGreen)
                                 }
@@ -997,7 +1008,7 @@ fun GhostVaultDialog(
                                                     ?: (selectedRamId?.let { id -> ramShots.firstOrNull { it.id == id }?.isVideo } ?: false)
                                                 val exported = withContext(Dispatchers.IO) {
                                                     val rawBytes = when {
-                                                        selectedFile != null -> GhostCryptoVault.decryptToRam(context, selectedFile!!)
+                                                        selectedFile != null -> GhostCryptoVault.decryptToRamAuthorized(context, selectedFile!!)
                                                         selectedMonoId != null -> decryptedRawBytes?.clone()
                                                             ?: throw IllegalStateException("Блок монолита не расшифрован")
                                                         else -> GhostCryptoVault.getRamShotBytes(selectedRamId!!)
@@ -1068,7 +1079,7 @@ fun GhostVaultDialog(
                                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
                                         modifier = Modifier.testTag("vault_shred_single_btn")
                                     ) {
-                                        Icon(Icons.Default.DeleteForever, contentDescription = "Shred", modifier = Modifier.size(14.dp), tint = Color.White)
+                                        Icon(Icons.Default.DeleteForever, contentDescription = "Стереть", modifier = Modifier.size(14.dp), tint = Color.White)
                                         Spacer(modifier = Modifier.width(4.dp))
                                         Text("СТЕРЕТЬ", fontFamily = FontFamily.Monospace, fontSize = 10.sp, color = Color.White)
                                     }
@@ -1097,7 +1108,26 @@ fun GhostVaultDialog(
                                     if (voicePreviewFile == null && activeDataSource != null) {
                                         Gcf2StreamingVideoPlayer(
                                             dataSource = activeDataSource,
-                                            onError = { msg -> statusMessage = msg },
+                                            onError = { msg ->
+                                                val targetFile = selectedFile
+                                                if (targetFile != null && decryptedVideoFile == null) {
+                                                    scope.launch {
+                                                        try {
+                                                            val eph = withContext(Dispatchers.IO) {
+                                                                GhostCryptoVault.decryptToEphemeralFileAuthorized(context, targetFile)
+                                                            }
+                                                            try { streamingVideoDataSource?.close() } catch (_: Exception) {}
+                                                            streamingVideoDataSource = null
+                                                            decryptedVideoFile = eph
+                                                            statusMessage = "▶ Резервный плеер MP4"
+                                                        } catch (fallbackErr: Exception) {
+                                                            statusMessage = "$msg (${fallbackErr.message})"
+                                                        }
+                                                    }
+                                                } else {
+                                                    statusMessage = msg
+                                                }
+                                            },
                                             modifier = Modifier.fillMaxSize()
                                         )
                                     } else if (activeVideo != null) {
@@ -1162,25 +1192,34 @@ fun GhostVaultDialog(
                                             .horizontalScroll(rememberScrollState()),
                                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
-                                        OfflineVoiceChanger.VoicePreset.values()
-                                            .filter { it != OfflineVoiceChanger.VoicePreset.ORIGINAL }
-                                            .forEach { vp ->
-                                                val sel = selectedVoicePreset == vp
-                                                Text(
-                                                    text = vp.badgeRu,
-                                                    color = if (sel) Color.Black else CyberMuted,
-                                                    fontFamily = FontFamily.Monospace,
-                                                    fontWeight = FontWeight.Bold,
-                                                    fontSize = 9.sp,
-                                                    modifier = Modifier
-                                                        .clip(RoundedCornerShape(6.dp))
-                                                        .background(if (sel) CyberCyan else CyberBlack)
-                                                        .border(1.dp, if (sel) CyberCyan else CyberBorder, RoundedCornerShape(6.dp))
-                                                        .clickable(enabled = !isTransformingVoice) { selectedVoicePreset = vp }
-                                                        .padding(horizontal = 9.dp, vertical = 5.dp)
-                                                        .testTag("voice_preset_${vp.name.lowercase()}")
-                                                )
+                                        OfflineVoiceChanger.VoicePreset.values().forEach { vp ->
+                                            val sel = if (voicePreviewFile == null && vp == OfflineVoiceChanger.VoicePreset.ORIGINAL) {
+                                                selectedVoicePreset == OfflineVoiceChanger.VoicePreset.ORIGINAL
+                                            } else {
+                                                selectedVoicePreset == vp
                                             }
+                                            Text(
+                                                text = vp.badgeRu,
+                                                color = if (sel) Color.Black else CyberMuted,
+                                                fontFamily = FontFamily.Monospace,
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 9.sp,
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(6.dp))
+                                                    .background(if (sel) CyberCyan else CyberBlack)
+                                                    .border(1.dp, if (sel) CyberCyan else CyberBorder, RoundedCornerShape(6.dp))
+                                                    .clickable(enabled = !isTransformingVoice) {
+                                                        selectedVoicePreset = vp
+                                                        if (vp == OfflineVoiceChanger.VoicePreset.ORIGINAL && voicePreviewFile != null) {
+                                                            voicePreviewFile?.let { GhostCryptoVault.shredFile(it) }
+                                                            voicePreviewFile = null
+                                                            statusMessage = "ВОССТАНОВЛЕН ОРИГИНАЛ"
+                                                        }
+                                                    }
+                                                    .padding(horizontal = 9.dp, vertical = 5.dp)
+                                                    .testTag("voice_preset_${vp.name.lowercase()}")
+                                            )
+                                        }
                                     }
 
                                     Row(
@@ -1188,7 +1227,7 @@ fun GhostVaultDialog(
                                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
                                         Button(
-                                            enabled = !isTransformingVoice,
+                                            enabled = !isTransformingVoice && selectedVoicePreset != OfflineVoiceChanger.VoicePreset.ORIGINAL,
                                             onClick = {
                                                 isTransformingVoice = true
                                                 voiceTransformProgress = 0f
@@ -1196,7 +1235,7 @@ fun GhostVaultDialog(
                                                 scope.launch {
                                                     try {
                                                         val inputMp4 = origVideoFile ?: withContext(Dispatchers.IO) {
-                                                            GhostCryptoVault.decryptToEphemeralFile(context, selectedFile!!)
+                                                            GhostCryptoVault.decryptToEphemeralFileAuthorized(context, selectedFile!!)
                                                         }.also { decryptedVideoFile = it }
                                                         val outStage = File(
                                                             GhostCryptoVault.getVideoStageDir(context),
@@ -1310,7 +1349,7 @@ fun GhostVaultDialog(
                                 ) {
                                     Image(
                                         bitmap = decryptedBitmap!!.asImageBitmap(),
-                                        contentDescription = "Decrypted",
+                                        contentDescription = "Расшифрованное фото",
                                         contentScale = ContentScale.Fit,
                                         modifier = Modifier.fillMaxSize()
                                     )
@@ -1350,7 +1389,7 @@ fun GhostVaultDialog(
                                                     appendLine("READ-ONLY ДИАГНОСТИКА ФАЙЛА (оригинал НЕ изменён):")
                                                     appendLine("• Файл: ${d.headerInfo.fileName}")
                                                     appendLine("• Размер: ${d.headerInfo.sizeBytes} Б (шифротекст ${d.headerInfo.ciphertextBytes} Б)")
-                                                    appendLine("• Заголовок GCF1: ${if (d.headerInfo.hasValidMagic) "OK" else "ОШИБКА"}")
+                                                    appendLine("• Формат ${d.headerInfo.formatVersion}: ${if (d.headerInfo.hasValidMagic) "OK" else "ОШИБКА"}")
                                                     appendLine("• IV: ${d.headerInfo.ivHex}")
                                                     appendLine("• Подошедший ключ: ${d.matchedKeyKind.labelRu}")
                                                     if (d.plaintextBytesLength > 0) {
@@ -1529,7 +1568,7 @@ fun GhostVaultDialog(
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Row(verticalAlignment = Alignment.CenterVertically) {
-                                            Icon(Icons.Default.VerifiedUser, contentDescription = "Monolith Record", tint = CyberAmber, modifier = Modifier.size(18.dp))
+                                            Icon(Icons.Default.VerifiedUser, contentDescription = "Запись монолита", tint = CyberAmber, modifier = Modifier.size(18.dp))
                                             Spacer(modifier = Modifier.width(8.dp))
                                             Column {
                                                 Text(
@@ -1542,7 +1581,7 @@ fun GhostVaultDialog(
                                                 Text("$dateStr | $kb КБ | AAD+ECDSA", color = CyberMuted, fontFamily = FontFamily.Monospace, fontSize = 9.sp)
                                             }
                                         }
-                                        Icon(Icons.Default.Visibility, contentDescription = "Open", tint = CyberAmber, modifier = Modifier.size(18.dp))
+                                        Icon(Icons.Default.Visibility, contentDescription = "Открыть", tint = CyberAmber, modifier = Modifier.size(18.dp))
                                     }
                                 }
                             }
@@ -1554,7 +1593,7 @@ fun GhostVaultDialog(
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(6.dp)
                         ) {
-                            Icon(Icons.Default.Warning, contentDescription = "Crypto-Shred", tint = Color.White, modifier = Modifier.size(16.dp))
+                            Icon(Icons.Default.Warning, contentDescription = "Экстренный сброс", tint = Color.White, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(6.dp))
                             Text("ШРЕДЕР МОНОЛИТА И КЛЮЧЕЙ", fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, color = Color.White, fontSize = 11.sp)
                         }
@@ -1611,7 +1650,7 @@ fun GhostVaultDialog(
                                             fontFamily = FontFamily.Monospace,
                                             fontSize = 11.sp
                                         )
-                                        Icon(Icons.Default.Visibility, contentDescription = "Open", tint = CyberCyan, modifier = Modifier.size(18.dp))
+                                        Icon(Icons.Default.Visibility, contentDescription = "Открыть", tint = CyberCyan, modifier = Modifier.size(18.dp))
                                     }
                                 }
                             }
@@ -1684,10 +1723,23 @@ fun GhostVaultDialog(
                             }
                         }
 
-                        if (filteredVaultFiles.isEmpty()) {
+                        if (isVaultLoading && vaultFiles.isEmpty()) {
                             Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                    Icon(Icons.Default.Shield, contentDescription = "Empty", tint = CyberMuted, modifier = Modifier.size(40.dp))
+                                    CircularProgressIndicator(color = CyberGreen, strokeWidth = 2.dp, modifier = Modifier.size(30.dp))
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    Text(
+                                        text = "РАСШИФРОВКА СПИСКА СЕЙФА...",
+                                        color = CyberMuted,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontSize = 11.sp
+                                    )
+                                }
+                            }
+                        } else if (filteredVaultFiles.isEmpty()) {
+                            Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Icon(Icons.Default.Shield, contentDescription = "Пусто", tint = CyberMuted, modifier = Modifier.size(40.dp))
                                     Spacer(modifier = Modifier.height(6.dp))
                                     Text(
                                         when {
@@ -1727,23 +1779,23 @@ fun GhostVaultDialog(
                                                         if (isVideo) {
                                                             if (GhostCryptoVault.isGcf2File(file)) {
                                                                 val ds = withContext(Dispatchers.IO) {
-                                                                    GhostCryptoVault.openGcf2DataSource(context, file)
+                                                                    GhostCryptoVault.openGcf2DataSourceAuthorized(context, file)
                                                                 }
                                                                 if (ds != null) {
                                                                     streamingVideoDataSource = ds
                                                                 } else {
                                                                     decryptedVideoFile = withContext(Dispatchers.IO) {
-                                                                        GhostCryptoVault.decryptToEphemeralFile(context, file)
+                                                                        GhostCryptoVault.decryptToEphemeralFileAuthorized(context, file)
                                                                     }
                                                                 }
                                                             } else {
                                                                 decryptedVideoFile = withContext(Dispatchers.IO) {
-                                                                    GhostCryptoVault.decryptToEphemeralFile(context, file)
+                                                                    GhostCryptoVault.decryptToEphemeralFileAuthorized(context, file)
                                                                 }
                                                             }
                                                         } else {
                                                             val raw = withContext(Dispatchers.IO) {
-                                                                GhostCryptoVault.decryptToRam(context, file)
+                                                                GhostCryptoVault.decryptToRamAuthorized(context, file)
                                                             }
                                                             decryptedRawBytes = raw
                                                             decryptedBitmap = withContext(Dispatchers.Default) {
@@ -1751,7 +1803,7 @@ fun GhostVaultDialog(
                                                             }
                                                         }
                                                     } catch (e: Exception) {
-                                                        statusMessage = "DECRYPT ERROR: ${e.message}"
+                                                        statusMessage = "ОШИБКА РАСШИФРОВКИ: ${e.message}"
                                                     } finally {
                                                         isDecrypting = false
                                                     }
@@ -1778,7 +1830,7 @@ fun GhostVaultDialog(
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis
                                                 )
-                                                val containerLabel = if (isGcf2) "GCF2-STREAM" else "GCF1"
+                                                val containerLabel = if (isGcf2) "GCF2-ПОТОК" else "GCF1"
                                                 val ttlPart = if (ttlText.isNotEmpty()) " | ⏳$ttlText" else ""
                                                 Text(
                                                     text = "$dateStr | $sizeKb КБ | $containerLabel$ttlPart",
@@ -1845,6 +1897,7 @@ fun GhostVaultDialog(
                                     },
                                     enabled = !isRunningVaultDiag,
                                     shape = RoundedCornerShape(6.dp),
+                                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp),
                                     modifier = Modifier.weight(1f).height(42.dp).testTag("vault_diagnose_all_btn")
                                 ) {
                                     Text(
@@ -1852,7 +1905,10 @@ fun GhostVaultDialog(
                                         color = CyberCyan,
                                         fontFamily = FontFamily.Monospace,
                                         fontWeight = FontWeight.Bold,
-                                        fontSize = 10.sp
+                                        fontSize = 9.5.sp,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
                                 OutlinedButton(
@@ -1871,6 +1927,7 @@ fun GhostVaultDialog(
                                         }
                                     },
                                     shape = RoundedCornerShape(6.dp),
+                                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp),
                                     modifier = Modifier.weight(1f).height(42.dp).testTag("vault_backup_readonly_btn")
                                 ) {
                                     Text(
@@ -1878,7 +1935,10 @@ fun GhostVaultDialog(
                                         color = CyberGreen,
                                         fontFamily = FontFamily.Monospace,
                                         fontWeight = FontWeight.Bold,
-                                        fontSize = 10.sp
+                                        fontSize = 9.5.sp,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
                                 OutlinedButton(
@@ -1901,7 +1961,7 @@ fun GhostVaultDialog(
                                                     putExtra(Intent.EXTRA_STREAM, uri)
                                                     addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                                                 }
-                                                context.startActivity(Intent.createChooser(intent, "Экспорт Chain-of-Custody (.json)"))
+                                                context.startActivity(Intent.createChooser(intent, "Экспорт Цепи Кураторства (.json)"))
                                                 statusMessage = "ЦЕПЬ КУРАТОРСТВА (.JSON) СФОРМИРОВАНА (${vaultFiles.size} ФАЙЛОВ)"
                                             } catch (e: Exception) {
                                                 statusMessage = "ОШИБКА МАНИФЕСТА: ${e.message}"
@@ -1909,6 +1969,7 @@ fun GhostVaultDialog(
                                         }
                                     },
                                     shape = RoundedCornerShape(6.dp),
+                                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp),
                                     modifier = Modifier.weight(1f).height(42.dp).testTag("vault_export_chain_manifest_btn")
                                 ) {
                                     Text(
@@ -1916,7 +1977,10 @@ fun GhostVaultDialog(
                                         color = CyberAmber,
                                         fontFamily = FontFamily.Monospace,
                                         fontWeight = FontWeight.Bold,
-                                        fontSize = 10.sp
+                                        fontSize = 9.5.sp,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
                             }
@@ -1932,6 +1996,7 @@ fun GhostVaultDialog(
                                 enabled = !isZvbBusy && vaultFiles.isNotEmpty(),
                                 onClick = { zvbPasswordPromptMode = "EXPORT" },
                                 shape = RoundedCornerShape(6.dp),
+                                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp),
                                 modifier = Modifier.weight(1f).height(42.dp).testTag("vault_zvb_export_btn")
                             ) {
                                 Text(
@@ -1939,13 +2004,17 @@ fun GhostVaultDialog(
                                     color = if (vaultFiles.isNotEmpty()) CyberGreen else CyberMuted,
                                     fontFamily = FontFamily.Monospace,
                                     fontWeight = FontWeight.Bold,
-                                    fontSize = 10.sp
+                                    fontSize = 9.5.sp,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                             OutlinedButton(
                                 enabled = !isZvbBusy,
                                 onClick = { zvbPasswordPromptMode = "IMPORT" },
                                 shape = RoundedCornerShape(6.dp),
+                                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp),
                                 modifier = Modifier.weight(1f).height(42.dp).testTag("vault_zvb_import_btn")
                             ) {
                                 Text(
@@ -1953,13 +2022,16 @@ fun GhostVaultDialog(
                                     color = CyberCyan,
                                     fontFamily = FontFamily.Monospace,
                                     fontWeight = FontWeight.Bold,
-                                    fontSize = 10.sp
+                                    fontSize = 9.5.sp,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                             OutlinedButton(
                                 onClick = { showSplitKeyDialog = true },
                                 shape = RoundedCornerShape(6.dp),
-                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
+                                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp),
                                 modifier = Modifier.weight(0.85f).height(42.dp).testTag("vault_open_split_key")
                             ) {
                                 Text(
@@ -1967,7 +2039,10 @@ fun GhostVaultDialog(
                                     color = CyberAmber,
                                     fontFamily = FontFamily.Monospace,
                                     fontWeight = FontWeight.Bold,
-                                    fontSize = 10.sp
+                                    fontSize = 9.5.sp,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                         }
@@ -1979,7 +2054,7 @@ fun GhostVaultDialog(
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(6.dp)
                         ) {
-                            Icon(Icons.Default.Warning, contentDescription = "Crypto-Shred", tint = Color.White, modifier = Modifier.size(16.dp))
+                            Icon(Icons.Default.Warning, contentDescription = "Экстренный сброс", tint = Color.White, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(6.dp))
                             Text("ЭКСТРЕННО СТЕРЕТЬ ВСЕ ДАННЫЕ", fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, color = Color.White, fontSize = 11.sp)
                         }
@@ -2606,11 +2681,11 @@ private fun Gcf2StreamingVideoPlayer(
                         isPlaying = true
                     }
                 },
-                modifier = Modifier.size(36.dp)
+                modifier = Modifier.size(48.dp)
             ) {
                 Icon(
                     imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                    contentDescription = "Play/Pause",
+                    contentDescription = "Воспроизведение / Пауза",
                     tint = CyberGreen
                 )
             }
@@ -2654,7 +2729,7 @@ private suspend fun selectedVideoOrFileBytes(
     try {
         when {
             decryptedVideoFile != null && decryptedVideoFile.exists() -> decryptedVideoFile.readBytes()
-            selectedFile != null -> GhostCryptoVault.decryptToRam(context, selectedFile)
+            selectedFile != null -> GhostCryptoVault.decryptToRamAuthorized(context, selectedFile)
             else -> null
         }
     } catch (_: Exception) {
@@ -2721,7 +2796,7 @@ private fun SecureKeypad(
                         contentPadding = PaddingValues(0.dp)
                     ) {
                         Text(
-                            text = if (key == 'C') "CLR" else if (key == 'V') "OK" else key.toString(),
+                            text = if (key == 'C') "СБР" else if (key == 'V') "ОК" else key.toString(),
                             color = if (key == 'V') CyberGreen else if (key == 'C') CyberRed else Color.White,
                             fontFamily = FontFamily.Monospace,
                             fontWeight = FontWeight.Bold,
