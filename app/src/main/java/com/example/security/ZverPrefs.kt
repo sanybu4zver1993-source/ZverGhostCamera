@@ -46,6 +46,9 @@ object ZverPrefs {
     private const val KEY_SENTINEL_AI_TRIAGE = "sentinel_ai_triage"
     private const val KEY_SENTINEL_TWO_STAGE_CROP = "sentinel_two_stage_crop"
     private const val KEY_EXTERNAL_BRIDGE_ENABLED = "external_bridge_enabled"
+    private const val KEY_GCF3_ENVELOPE_ENABLED = "gcf3_envelope_enabled"
+    private const val KEY_MP4_FASTSTART_ENABLED = "mp4_faststart_enabled"
+    private const val KEY_MONO_ALLOCATION_MODE = "mono_allocation_mode"
 
     enum class VolumeKeyAction(val labelRu: String) {
         SHUTTER_OR_VIDEO("Кадр / Видео"),
@@ -396,5 +399,46 @@ object ZverPrefs {
     fun setExternalBridgeEnabled(context: Context, enabled: Boolean) {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit().putBoolean(KEY_EXTERNAL_BRIDGE_ENABLED, enabled).apply()
+    }
+
+    fun isGcf3EnvelopeEnabled(context: Context): Boolean =
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_GCF3_ENVELOPE_ENABLED, false)
+
+    fun setGcf3EnvelopeEnabled(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit().putBoolean(KEY_GCF3_ENVELOPE_ENABLED, enabled).apply()
+    }
+
+    fun isMp4FaststartEnabled(context: Context): Boolean =
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_MP4_FASTSTART_ENABLED, true)
+
+    fun setMp4FaststartEnabled(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit().putBoolean(KEY_MP4_FASTSTART_ENABLED, enabled).apply()
+    }
+
+    fun getMonoAllocationMode(context: Context): com.example.crypto.MonoVaultEngine.ContainerAllocationMode {
+        val raw = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(
+                KEY_MONO_ALLOCATION_MODE,
+                com.example.crypto.MonoVaultEngine.ContainerAllocationMode.FULL_1GB.name
+            )
+        return try {
+            com.example.crypto.MonoVaultEngine.ContainerAllocationMode.valueOf(
+                raw ?: com.example.crypto.MonoVaultEngine.ContainerAllocationMode.FULL_1GB.name
+            )
+        } catch (_: Exception) {
+            com.example.crypto.MonoVaultEngine.ContainerAllocationMode.FULL_1GB
+        }
+    }
+
+    fun setMonoAllocationMode(
+        context: Context,
+        mode: com.example.crypto.MonoVaultEngine.ContainerAllocationMode
+    ) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit().putString(KEY_MONO_ALLOCATION_MODE, mode.name).apply()
     }
 }

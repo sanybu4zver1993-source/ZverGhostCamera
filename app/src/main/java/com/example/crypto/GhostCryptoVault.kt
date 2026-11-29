@@ -856,6 +856,11 @@ object GhostCryptoVault {
         prefix: String = MEDIA_PHOTO,
         writer: (CipherOutputStream) -> Unit
     ): File {
+        StorageBudget.requireSpaceForOperation(
+            context = context,
+            requiredOperationBytes = 64L * 1024L,
+            operationLabel = "запись в Сейф"
+        )
         val vaultDir = explicitProfile.getDirectory(context)
         val baseName = "${prefix}_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(8)}"
         val tempFile = File(vaultDir, "$baseName.gcf.tmp")
@@ -900,6 +905,11 @@ object GhostCryptoVault {
     }
 
     fun openEncryptedOutputStream(context: Context, prefix: String = MEDIA_PHOTO): Pair<File, CipherOutputStream> {
+        StorageBudget.requireSpaceForOperation(
+            context = context,
+            requiredOperationBytes = 64L * 1024L,
+            operationLabel = "открытие потока Сейфа"
+        )
         val vaultDir = activeProfile.getDirectory(context)
         val targetFile = File(vaultDir, "${prefix}_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(8)}.gcf")
 
@@ -930,8 +940,17 @@ object GhostCryptoVault {
     fun isVideoFile(file: File): Boolean = file.name.startsWith("${MEDIA_VIDEO}_")
 
     fun encryptBytesToVault(context: Context, plainBytes: ByteArray, prefix: String = MEDIA_PHOTO): File {
-        val targetFile = writeEncryptedAtomically(context, prefix) { stream ->
-            stream.write(plainBytes)
+        StorageBudget.requireSpaceForOperation(
+            context = context,
+            requiredOperationBytes = plainBytes.size.toLong() + 4096L,
+            operationLabel = "шифрование в Сейф"
+        )
+        val targetFile = if (ZverPrefs.isGcf3EnvelopeEnabled(context)) {
+            encryptBytesToVaultGcf3(context, plainBytes, prefix)
+        } else {
+            writeEncryptedAtomically(context, prefix) { stream ->
+                stream.write(plainBytes)
+            }
         }
         try {
             val volume = if (activeProfile == VaultProfile.MAIN) {
@@ -944,13 +963,43 @@ object GhostCryptoVault {
         return targetFile
     }
 
+    fun encryptBytesToVaultGcf3(
+        context: Context,
+        plainBytes: ByteArray,
+        prefix: String = MEDIA_PHOTO,
+        explicitKey: SecretKey = getActiveVaultKey(context),
+        explicitProfile: VaultProfile = activeProfile
+    ): File {
+        StorageBudget.requireSpaceForOperation(
+            context = context,
+            requiredOperationBytes = plainBytes.size.toLong() + 4096L,
+            operationLabel = "запись GCF3"
+        )
+        val vaultDir = explicitProfile.getDirectory(context)
+        val targetFile = File(
+            vaultDir,
+            "${prefix}_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(8)}.gcf"
+        )
+        GcfChunkedCodec.encryptBytesAtomicallyGcf3(plainBytes, targetFile, explicitKey)
+        return targetFile
+    }
+
     /**
      * Writes plaintext bytes exclusively into a standard .GCF file in the active Vault profile
      * without re-appending to MonoVault (used when restoring a Monolith record into .GCF).
      */
     fun writeDecryptedBytesToGcfCopy(context: Context, plainBytes: ByteArray, prefix: String = MEDIA_PHOTO): File {
-        return writeEncryptedAtomically(context, prefix) { stream ->
-            stream.write(plainBytes)
+        StorageBudget.requireSpaceForOperation(
+            context = context,
+            requiredOperationBytes = plainBytes.size.toLong() + 4096L,
+            operationLabel = "копия из Монолита"
+        )
+        return if (ZverPrefs.isGcf3EnvelopeEnabled(context)) {
+            encryptBytesToVaultGcf3(context, plainBytes, prefix)
+        } else {
+            writeEncryptedAtomically(context, prefix) { stream ->
+                stream.write(plainBytes)
+            }
         }
     }
 
@@ -1017,8 +1066,12 @@ object GhostCryptoVault {
         }
     }
 
+    fun isGcf3File(file: File): Boolean = GcfChunkedCodec.isGcf3File(file)
+
+    fun isStreamableGcfFile(file: File): Boolean = isGcf2File(file) || isGcf3File(file)
+
     fun openGcf2DataSource(context: Context, file: File): EncryptedMediaDataSource? {
-        if (!isGcf2File(file)) return null
+        if (!isStreamableGcfFile(file)) return null
         return EncryptedMediaDataSource(file, getActiveVaultKey(context))
     }
 
@@ -1043,8 +1096,25 @@ object GhostCryptoVault {
         }
     }
 
-    private fun keyAuthenticatesFile(file: File, key: SecretKey): Boolean {
+    internal fun keyAuthenticatesFile(file: File, key: SecretKey): Boolean {
         if (!file.exists()) return false
+        if (isGcf3File(file)) {
+            val h3 = GcfChunkedCodec.readGcf3Header(file) ?: return false
+            if (h3.chunkCount <= 0 || file.length() != h3.expectedContainerFileSize()) return false
+            if (GcfChunkedCodec.checkGcf3KeyId(h3, key) == GcfChunkedCodec.KeyIdCheckResult.MISMATCH) {
+                return false
+            }
+            return try {
+                val dek = GcfChunkedCodec.unwrapGcf3Dek(h3, key)
+                RandomAccessFile(file, "r").use { raf ->
+                    val probe = GcfChunkedCodec.decryptGcf3Chunk(raf, h3, 0, dek)
+                    Arrays.fill(probe, 0.toByte())
+                    true
+                }
+            } catch (_: Exception) {
+                false
+            }
+        }
         if (isGcf2File(file)) {
             val h = GcfChunkedCodec.readHeader(file) ?: return false
             if (h.chunkCount <= 0) return false
@@ -1129,15 +1199,39 @@ object GhostCryptoVault {
     }
 
     /**
-     * Resolves a working key for a GCF2 file strictly within [profile] by authenticating chunk #0.
-     * Useful when files were captured before PIN unlock (KeyStore Fallback) and later opened inside
-     * the authenticated [profile] session.
+     * Resolves a working key for a GCF2 or GCF3 file strictly within [profile] by authenticating
+     * keyId / wrapped DEK / chunk #0. NEVER crosses between MAIN and DECOY.
      */
     fun resolveAuthorizedSameProfileKeyForGcf2(
         context: Context,
         file: File,
         profile: VaultProfile = activeProfile
     ): SecretKey? {
+        if (isGcf3File(file)) {
+            val h3 = GcfChunkedCodec.readGcf3Header(file) ?: return null
+            if (h3.chunkCount <= 0 || file.length() != h3.expectedContainerFileSize()) return null
+            val candidates = candidateKeysForProfile(profile).ifEmpty { listOf(getVaultKeyForProfile(context, profile)) }
+            return try {
+                RandomAccessFile(file, "r").use { raf ->
+                    for (candidate in candidates) {
+                        if (GcfChunkedCodec.checkGcf3KeyId(h3, candidate) == GcfChunkedCodec.KeyIdCheckResult.MISMATCH) {
+                            continue
+                        }
+                        try {
+                            val dek = GcfChunkedCodec.unwrapGcf3Dek(h3, candidate)
+                            val probe = GcfChunkedCodec.decryptGcf3Chunk(raf, h3, 0, dek)
+                            Arrays.fill(probe, 0.toByte())
+                            return@use candidate
+                        } catch (_: AEADBadTagException) {
+                            // try next same-profile key
+                        }
+                    }
+                    null
+                }
+            } catch (_: Exception) {
+                null
+            }
+        }
         if (!isGcf2File(file)) return null
         val header = GcfChunkedCodec.readHeader(file) ?: return null
         if (header.chunkCount <= 0) return null
@@ -1165,7 +1259,7 @@ object GhostCryptoVault {
         file: File,
         profile: VaultProfile = activeProfile
     ): EncryptedMediaDataSource? {
-        if (!isGcf2File(file)) return null
+        if (!isStreamableGcfFile(file)) return null
         val matchedKey = resolveAuthorizedSameProfileKeyForGcf2(context, file, profile)
             ?: throw AEADBadTagException(
                 "Несовпадение ключа GCM (активен: ${getActiveVaultKeySourceLabel(context)}). Оригинал не изменён; запустите read-only диагностику."
@@ -1190,6 +1284,20 @@ object GhostCryptoVault {
         prefix: String = MEDIA_VIDEO
     ): File {
         try {
+            StorageBudget.requireSpaceForOperation(
+                context = context,
+                requiredOperationBytes = sourceFile.length() + 4096L,
+                operationLabel = "шифрование медиа в Сейф"
+            )
+            if (ZverPrefs.isGcf3EnvelopeEnabled(context)) {
+                val vaultDir = explicitProfile.getDirectory(context)
+                val targetFile = File(
+                    vaultDir,
+                    "${prefix}_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(8)}.gcf"
+                )
+                GcfChunkedCodec.encryptFileAtomicallyGcf3(sourceFile, targetFile, explicitKey)
+                return targetFile
+            }
             val useGcf2 = prefix == MEDIA_VIDEO || sourceFile.length() > 1024L * 1024L
             if (useGcf2) {
                 val vaultDir = explicitProfile.getDirectory(context)
@@ -1217,7 +1325,7 @@ object GhostCryptoVault {
         if (!file.exists()) {
             throw IOException("Invalid or corrupted GCF file")
         }
-        if (isGcf2File(file)) {
+        if (isStreamableGcfFile(file)) {
             return try {
                 GcfChunkedCodec.decryptToBytes(file, getActiveVaultKey(context))
             } catch (e: AEADBadTagException) {
@@ -1277,7 +1385,7 @@ object GhostCryptoVault {
             throw IOException("Invalid or corrupted GCF file")
         }
         val candidates = candidateKeysForProfile(profile).ifEmpty { listOf(getVaultKeyForProfile(context, profile)) }
-        if (isGcf2File(file)) {
+        if (isStreamableGcfFile(file)) {
             val matchedKey = resolveAuthorizedSameProfileKeyForGcf2(context, file, profile)
                 ?: throw AEADBadTagException(
                     "Несовпадение ключа GCM (активен: ${getActiveVaultKeySourceLabel(context)}). Оригинал не изменён; запустите read-only диагностику."
@@ -1337,6 +1445,22 @@ object GhostCryptoVault {
             return GcfHeaderInfo(file.name, 0L, false, "", 0L, "Файл не найден")
         }
         val size = file.length()
+        if (isGcf3File(file)) {
+            val h3 = GcfChunkedCodec.readGcf3Header(file)
+                ?: return GcfHeaderInfo(file.name, size, false, "", 0L, "Повреждён заголовок GCF3", "GCF3")
+            val ivHex = h3.baseNonce.joinToString("") { "%02x".format(it) }
+            val ctLen = (size - GcfChunkedCodec.GCF3_HEADER_SIZE).coerceAtLeast(0L)
+            val validSize = size == h3.expectedContainerFileSize()
+            return GcfHeaderInfo(
+                fileName = file.name,
+                sizeBytes = size,
+                hasValidMagic = validSize,
+                ivHex = ivHex,
+                ciphertextBytes = ctLen,
+                errorMessage = if (validSize) null else "Обрезан или повреждён контейнер GCF3",
+                formatVersion = "GCF3 (${h3.chunkCount}ч)"
+            )
+        }
         if (isGcf2File(file)) {
             val h = GcfChunkedCodec.readHeader(file)
                 ?: return GcfHeaderInfo(file.name, size, false, "", 0L, "Повреждён заголовок GCF2", "GCF2")
@@ -1375,7 +1499,7 @@ object GhostCryptoVault {
                 hasValidMagic = validMagic,
                 ivHex = ivHex,
                 ciphertextBytes = ctLen,
-                errorMessage = if (validMagic) null else "Отсутствует заголовок GCF1/GCF2",
+                errorMessage = if (validMagic) null else "Отсутствует заголовок GCF1/GCF2/GCF3",
                 formatVersion = "GCF1"
             )
         } catch (e: Exception) {
@@ -1384,7 +1508,7 @@ object GhostCryptoVault {
     }
 
     /**
-     * Strictly read-only: identifies which key class authenticates a GCF1/GCF2 file without altering
+     * Strictly read-only: identifies which key class authenticates a GCF1/GCF2/GCF3 file without altering
      * originals or creating new KeyStore aliases.
      */
     fun diagnoseDecryptKeySource(context: Context, file: File): FileKeyDiagnostic {
@@ -1411,6 +1535,45 @@ object GhostCryptoVault {
             getExistingHardwareKeystoreKeyOrNull("Ghost_Vault_DECOY")?.let {
                 add(KeySourceKind.KEYSTORE_DECOY_FALLBACK to it)
             }
+        }
+
+        if (isGcf3File(file)) {
+            val h3 = GcfChunkedCodec.readGcf3Header(file)
+            if (h3 == null || h3.chunkCount <= 0) {
+                return FileKeyDiagnostic(file, header, KeySourceKind.UNKNOWN_OR_CORRUPTED, errorDetail = "Невалидный заголовок GCF3")
+            }
+            var lastError: String? = null
+            try {
+                RandomAccessFile(file, "r").use { raf ->
+                    for ((kind, key) in candidates) {
+                        if (GcfChunkedCodec.checkGcf3KeyId(h3, key) == GcfChunkedCodec.KeyIdCheckResult.MISMATCH) {
+                            lastError = "${kind.name}: keyId mismatch"
+                            continue
+                        }
+                        try {
+                            val dek = GcfChunkedCodec.unwrapGcf3Dek(h3, key)
+                            val probe = GcfChunkedCodec.decryptGcf3Chunk(raf, h3, 0, dek)
+                            Arrays.fill(probe, 0.toByte())
+                            return FileKeyDiagnostic(
+                                file = file,
+                                headerInfo = header,
+                                matchedKeyKind = kind,
+                                plaintextBytesLength = h3.totalPlainSize.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+                            )
+                        } catch (e: Exception) {
+                            lastError = "${kind.name}: ${e.javaClass.simpleName}"
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                lastError = e.message ?: e.javaClass.simpleName
+            }
+            return FileKeyDiagnostic(
+                file = file,
+                headerInfo = header,
+                matchedKeyKind = KeySourceKind.UNKNOWN_OR_CORRUPTED,
+                errorDetail = if (candidates.isEmpty()) "Нет доступных ключей в сессии/KeyStore" else lastError
+            )
         }
 
         if (isGcf2File(file)) {
@@ -1579,7 +1742,7 @@ object GhostCryptoVault {
             KeySourceKind.UNKNOWN_OR_CORRUPTED -> null
         } ?: throw AEADBadTagException("Не найден подходящий ключ для ${sourceEncryptedFile.name}: ${diag.errorDetail}")
 
-        if (isGcf2File(sourceEncryptedFile)) {
+        if (isStreamableGcfFile(sourceEncryptedFile)) {
             if (reencryptTargetKey == null) {
                 FileOutputStream(outputCopyFile).use { fos ->
                     GcfChunkedCodec.decryptToStream(sourceEncryptedFile, matchedKey, fos)
@@ -1593,7 +1756,11 @@ object GhostCryptoVault {
                         GcfChunkedCodec.decryptToStream(sourceEncryptedFile, matchedKey, fos)
                         fos.fd.sync()
                     }
-                    GcfChunkedCodec.encryptFileAtomically(tempPlain, outputCopyFile, reencryptTargetKey)
+                    if (ZverPrefs.isGcf3EnvelopeEnabled(context) || isGcf3File(sourceEncryptedFile)) {
+                        GcfChunkedCodec.encryptFileAtomicallyGcf3(tempPlain, outputCopyFile, reencryptTargetKey)
+                    } else {
+                        GcfChunkedCodec.encryptFileAtomically(tempPlain, outputCopyFile, reencryptTargetKey)
+                    }
                 } finally {
                     shredFile(tempPlain)
                 }
@@ -1811,7 +1978,7 @@ object GhostCryptoVault {
         val ext = if (isVideo) "mp4" else "bin"
         val tmpFile = File(shareDir, "ephemeral_${UUID.randomUUID().toString().take(8)}.$ext")
 
-        if (isGcf2File(sourceFile)) {
+        if (isStreamableGcfFile(sourceFile)) {
             try {
                 FileOutputStream(tmpFile).use { fos ->
                     GcfChunkedCodec.decryptToStream(sourceFile, getActiveVaultKey(context), fos)
@@ -1885,6 +2052,9 @@ object GhostCryptoVault {
     }
 
     private fun fileLengthInvalid(file: File): Boolean {
+        if (isGcf3File(file)) {
+            return file.length() < (GcfChunkedCodec.GCF3_HEADER_SIZE + GcfChunkedCodec.GCM_TAG_BYTES)
+        }
         if (isGcf2File(file)) {
             return file.length() < (GcfChunkedCodec.HEADER_SIZE + GcfChunkedCodec.GCM_TAG_BYTES)
         }
@@ -1909,7 +2079,7 @@ object GhostCryptoVault {
         val ext = if (isVideo) "mp4" else "bin"
         val tmpFile = File(shareDir, "ephemeral_${UUID.randomUUID().toString().take(8)}.$ext")
 
-        if (isGcf2File(sourceFile)) {
+        if (isStreamableGcfFile(sourceFile)) {
             try {
                 val matchedKey = resolveAuthorizedSameProfileKeyForGcf2(context, sourceFile, profile)
                     ?: throw AEADBadTagException(

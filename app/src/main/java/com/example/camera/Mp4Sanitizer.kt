@@ -10,7 +10,8 @@ import java.nio.ByteOrder
 /**
  * Mp4Sanitizer:
  * Strips user/device/GPS metadata atoms (udta, meta, uuid, free, skip) from MP4 recordings,
- * zeroes creation/modification timestamps in mvhd/tkhd/mdhd, and accurately shifts stco/co64 offsets
+ * zeroes creation/modification timestamps in mvhd/tkhd/mdhd, supports optional Faststart
+ * (relocating moov atom before mdat), and accurately shifts stco/co64 offsets
  * so the sanitized video remains 100% playable with zero forensic timestamps or device tags.
  */
 object Mp4Sanitizer {
@@ -26,7 +27,11 @@ object Mp4Sanitizer {
 
     private const val MAX_IN_MEMORY_SANITIZE_BYTES = 48L * 1024L * 1024L
 
-    fun sanitizeMp4File(inputFile: File, outputFile: File): Boolean {
+    fun sanitizeMp4File(
+        inputFile: File,
+        outputFile: File,
+        moveMoovToFront: Boolean = false
+    ): Boolean {
         return try {
             if (!inputFile.exists() || inputFile.length() < 32 || inputFile.length() > MAX_IN_MEMORY_SANITIZE_BYTES) {
                 false
@@ -38,7 +43,7 @@ object Mp4Sanitizer {
                     return false
                 }
                 val bytes = FileInputStream(inputFile).use { it.readBytes() }
-                val clean = sanitizeMp4Bytes(bytes)
+                val clean = sanitizeMp4Bytes(bytes, moveMoovToFront = moveMoovToFront)
                 FileOutputStream(outputFile).use { fos ->
                     fos.write(clean)
                     fos.fd.sync()
@@ -54,7 +59,17 @@ object Mp4Sanitizer {
         }
     }
 
-    fun sanitizeMp4Bytes(data: ByteArray): ByteArray {
+    fun isMoovBeforeMdat(bytes: ByteArray): Boolean {
+        val topBoxes = parseBoxes(bytes, 0, bytes.size)
+        val moovIdx = topBoxes.indexOfFirst { it.type == "moov" }
+        val mdatIdx = topBoxes.indexOfFirst { it.type == "mdat" }
+        return moovIdx >= 0 && mdatIdx >= 0 && moovIdx < mdatIdx
+    }
+
+    fun sanitizeMp4Bytes(
+        data: ByteArray,
+        moveMoovToFront: Boolean = false
+    ): ByteArray {
         val topBoxes = parseBoxes(data, 0, data.size)
         if (topBoxes.none { it.type == "ftyp" } || topBoxes.none { it.type == "moov" }) {
             return data
@@ -69,20 +84,35 @@ object Mp4Sanitizer {
             }
         }
 
-        // First pass: check whether moov precedes mdat
         val filteredTop = topBoxes.filter { it.type !in STRIPPED_TOP_BOXES }
-        val moovIdx = filteredTop.indexOfFirst { it.type == "moov" }
-        val mdatIdx = filteredTop.indexOfFirst { it.type == "mdat" }
+        val rawMoovIdx = filteredTop.indexOfFirst { it.type == "moov" }
+        val rawMdatIdx = filteredTop.indexOfFirst { it.type == "mdat" }
+        if (rawMoovIdx < 0) return data
+
+        // Optional Faststart: relocate moov atom before mdat (immediately after ftyp)
+        val orderedTop = if (moveMoovToFront && rawMdatIdx >= 0 && rawMoovIdx > rawMdatIdx) {
+            val moovBox = filteredTop[rawMoovIdx]
+            val withoutMoov = filteredTop.filterIndexed { idx, _ -> idx != rawMoovIdx }.toMutableList()
+            val ftypIdx = withoutMoov.indexOfFirst { it.type == "ftyp" }
+            val insertIdx = if (ftypIdx >= 0) ftypIdx + 1 else 0
+            withoutMoov.add(insertIdx, moovBox)
+            withoutMoov
+        } else {
+            filteredTop
+        }
+
+        val moovIdx = orderedTop.indexOfFirst { it.type == "moov" }
+        val mdatIdx = orderedTop.indexOfFirst { it.type == "mdat" }
 
         // Build tentative moov (with delta=0) to know its exact sanitized byte length
-        val rawMoovPayload = filteredTop[moovIdx].payload
+        val rawMoovPayload = orderedTop[moovIdx].payload
         val preliminaryMoovPayload = rewriteMoov(rawMoovPayload, 0L)
         val preliminaryMoovSize = 8L + preliminaryMoovPayload.size
 
         var newMdatOffset = 0L
-        for (i in filteredTop.indices) {
+        for (i in orderedTop.indices) {
             if (i == mdatIdx) break
-            newMdatOffset += if (i == moovIdx) preliminaryMoovSize else (8L + filteredTop[i].payload.size)
+            newMdatOffset += if (i == moovIdx) preliminaryMoovSize else (8L + orderedTop[i].payload.size)
         }
 
         val chunkOffsetDelta = if (origMdatOffset >= 0 && mdatIdx >= 0) {
@@ -98,8 +128,8 @@ object Mp4Sanitizer {
         }
 
         val out = ByteArrayOutputStream(data.size)
-        for (i in filteredTop.indices) {
-            val box = filteredTop[i]
+        for (i in orderedTop.indices) {
+            val box = orderedTop[i]
             val payload = if (i == moovIdx) finalMoovPayload else box.payload
             writeBox(out, box.type, payload)
         }
@@ -112,7 +142,11 @@ object Mp4Sanitizer {
         val notes = mutableListOf<String>()
         var metaBytes = 0
         var hasZeroTimestamps = true
-        for (b in boxes) {
+        var moovPos = -1
+        var mdatPos = -1
+        for ((idx, b) in boxes.withIndex()) {
+            if (b.type == "moov") moovPos = idx
+            if (b.type == "mdat" && mdatPos < 0) mdatPos = idx
             if (b.type in STRIPPED_TOP_BOXES) {
                 metaBytes += 8 + b.payload.size
                 segments.add("${b.type} (META! ${b.payload.size}B)")
@@ -137,6 +171,12 @@ object Mp4Sanitizer {
         }
         notes.add(if (metaBytes == 0) "MP4: udta/meta/uuid/free удалены (0 B)" else "ВНИМАНИЕ: найдены атомы метаданных!")
         notes.add(if (hasZeroTimestamps) "Таймштампы mvhd/tkhd/mdhd обнулены" else "Таймштампы mvhd не обнулены")
+        if (moovPos >= 0 && mdatPos >= 0) {
+            notes.add(
+                if (moovPos < mdatPos) "Faststart: moov перед mdat (мгновенный старт)"
+                else "moov после mdat (tail-atom)"
+            )
+        }
         return ExifStripper.AuditReport("MP4", bytes.size, metaBytes, segments, metaBytes == 0, notes)
     }
 
