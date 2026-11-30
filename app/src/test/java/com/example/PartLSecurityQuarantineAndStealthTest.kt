@@ -245,14 +245,14 @@ class PartLSecurityQuarantineAndStealthTest {
             assertFalse(String(cleanPng, Charsets.ISO_8859_1).contains("tEXt"))
             assertFalse(String(cleanPng, Charsets.ISO_8859_1).contains("eXIf"))
 
-            // 3. Dirty WebP (EXIF chunk injected)
+            // 3. Dirty WebP (VP8L + EXIF + XMP chunks injected)
             val dirtyWebp = buildSyntheticDirtyWebp()
             val (cleanWebp, webpVerdict) = MediaQuarantineCoordinator.quarantineBytesThroughSandbox(
                 context = context,
                 untrustedBytes = dirtyWebp,
                 mimeHint = "image/webp"
             )
-            assertTrue(webpVerdict.accepted)
+            assertTrue("WebP rejected: ${webpVerdict.threatReason}", webpVerdict.accepted)
             assertEquals("WEBP", webpVerdict.formatDetected)
             assertTrue(webpVerdict.metadataBytesStripped > 12)
             assertEquals(0, ExifStripper.auditBytes(cleanWebp).metadataBytes)
@@ -295,8 +295,8 @@ class PartLSecurityQuarantineAndStealthTest {
         GhostCryptoVault.unlockWithPinOutcome(context, "2222".toCharArray())
         val savedFile = GhostCryptoVault.encryptBytesToVault(context, ByteArray(128) { 7 }, GhostCryptoVault.MEDIA_PHOTO)
         GhostCryptoVault.addRamShot(ByteArray(64) { 3 }, isVideo = false)
-        ByokManager.saveKey(context, "AIzaSyTestSecretKeyForStealth1234".toCharArray())
         SecureClipboard.copySensitive(context, "secret", "TOP_SECRET_VALUE")
+        assertTrue(SecureClipboard.isCurrentlyOwnedByZver(context))
 
         // When disarmed (screenRecBlock=false and outside vault), capture must be ignored
         val ignored = ScreenStealthGuard.handleScreenshotCapture(
@@ -320,7 +320,7 @@ class PartLSecurityQuarantineAndStealthTest {
         assertFalse(blackoutRes.sessionLocked)
         assertTrue(GhostCryptoVault.hasUnlockedPinSession())
 
-        // STEALTH_LOCK_VAULT locks session, clears BYOK + clipboard, preserves RAM & disk .gcf
+        // STEALTH_LOCK_VAULT locks session, clears clipboard ownership, preserves RAM & disk .gcf
         ZverPrefs.setScreenPanicMode(context, ScreenStealthGuard.ScreenPanicMode.STEALTH_LOCK_VAULT)
         var lockCount = 0
         val lockRes = ScreenStealthGuard.handleScreenshotCapture(
@@ -333,6 +333,7 @@ class PartLSecurityQuarantineAndStealthTest {
         assertTrue(lockRes.sessionLocked)
         assertEquals(0, lockRes.ramShotsCleared)
         assertFalse(GhostCryptoVault.hasUnlockedPinSession())
+        assertFalse(SecureClipboard.isCurrentlyOwnedByZver(context))
         assertEquals(1, GhostCryptoVault.listRamShots().size)
         assertTrue(savedFile.exists())
 
@@ -369,8 +370,7 @@ class PartLSecurityQuarantineAndStealthTest {
 
     @Test
     @Config(sdk = [35], qualifiers = "w360dp-h740dp")
-    fun partLUiControls_renderAndRespect48dpTouchTargetsInSettingsSelfTestAndVault() {
-        // 1. GhostSettingsDialog: panic mode row + hygiene badge
+    fun partLUi_settingsDialog_rendersPanicModes48dpAndHygieneBadge() {
         composeTestRule.setContent {
             GhostSettingsDialog(
                 onDismiss = {},
@@ -387,8 +387,11 @@ class PartLSecurityQuarantineAndStealthTest {
         composeTestRule.waitForIdle()
         assertEquals(ScreenStealthGuard.ScreenPanicMode.PANIC_RAM_SHRED, ZverPrefs.getScreenPanicMode(context))
         composeTestRule.onNodeWithTag("settings_hygiene_badge").performScrollTo().assertIsDisplayed()
+    }
 
-        // 2. SelfTestDialog: OPSEC baseline + :sandbox_media probe buttons (>= 48dp)
+    @Test
+    @Config(sdk = [35], qualifiers = "w360dp-h740dp")
+    fun partLUi_selfTestDialog_rendersBaselineAndQuarantineProbe48dpButtons() {
         composeTestRule.setContent {
             SelfTestDialog(
                 boundUseCasesSummary = "Preview+ImageCapture",
@@ -404,8 +407,11 @@ class PartLSecurityQuarantineAndStealthTest {
         composeTestRule.onNodeWithTag("selftest_probe_quarantine_btn")
             .assertIsDisplayed()
             .assertHeightIsAtLeast(48.dp)
+    }
 
-        // 3. GhostVaultDialog (unlocked MAIN): Quarantine Photo Picker button (>= 48dp)
+    @Test
+    @Config(sdk = [35], qualifiers = "w360dp-h740dp")
+    fun partLUi_vaultDialog_rendersQuarantineImportButton48dp() {
         GhostCryptoVault.setupVaultPins(context, "3333".toCharArray(), null, null)
         GhostCryptoVault.unlockWithPinOutcome(context, "3333".toCharArray())
         composeTestRule.setContent {
@@ -467,25 +473,37 @@ class PartLSecurityQuarantineAndStealthTest {
     }
 
     private fun buildSyntheticDirtyWebp(): ByteArray {
-        val bmp = Bitmap.createBitmap(12, 12, Bitmap.Config.ARGB_8888)
-        bmp.eraseColor(0xFFFF6600.toInt())
-        val baseOut = ByteArrayOutputStream()
-        @Suppress("DEPRECATION")
-        bmp.compress(Bitmap.CompressFormat.WEBP, 85, baseOut)
-        bmp.recycle()
-        val base = baseOut.toByteArray()
+        val vp8lPayload = ByteArray(12).apply {
+            this[0] = 0x2F.toByte() // VP8L signature
+            val wMinus1 = 11
+            val hMinus1 = 11
+            val bits = (wMinus1 and 0x3FFF) or ((hMinus1 and 0x3FFF) shl 14)
+            this[1] = (bits and 0xFF).toByte()
+            this[2] = ((bits ushr 8) and 0xFF).toByte()
+            this[3] = ((bits ushr 16) and 0xFF).toByte()
+            this[4] = ((bits ushr 24) and 0xFF).toByte()
+        }
         val exifPayload = "Exif\u0000\u0000SecretSerial".toByteArray(Charsets.US_ASCII)
-        val paddedExifLen = exifPayload.size + (exifPayload.size and 1)
+        val xmpPayload = "<x:xmpmeta>Redmi13C</x:xmpmeta>".toByteArray(Charsets.US_ASCII)
 
-        val out = ByteArrayOutputStream(base.size + 16 + paddedExifLen)
-        out.write(base, 0, base.size)
-        out.write("EXIF".toByteArray(Charsets.US_ASCII))
-        out.write(ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN).putInt(exifPayload.size).array())
-        out.write(exifPayload)
-        if ((exifPayload.size and 1) != 0) out.write(0)
+        val out = ByteArrayOutputStream(128)
+        out.write("RIFF".toByteArray(Charsets.US_ASCII))
+        out.write(ByteArray(4)) // patched below
+        out.write("WEBP".toByteArray(Charsets.US_ASCII))
+
+        fun writeChunk(fourCC: String, data: ByteArray) {
+            out.write(fourCC.toByteArray(Charsets.US_ASCII))
+            out.write(ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN).putInt(data.size).array())
+            out.write(data)
+            if ((data.size and 1) != 0) out.write(0)
+        }
+
+        writeChunk("VP8L", vp8lPayload)
+        writeChunk("EXIF", exifPayload)
+        writeChunk("XMP ", xmpPayload)
+
         val result = out.toByteArray()
-        val riffSize = result.size - 8
-        ByteBuffer.wrap(result, 4, 4).order(ByteOrder.LITTLE_ENDIAN).putInt(riffSize)
+        ByteBuffer.wrap(result, 4, 4).order(ByteOrder.LITTLE_ENDIAN).putInt(result.size - 8)
         return result
     }
 

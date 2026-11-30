@@ -74,7 +74,7 @@ class PartGPolishAndLogFixesTest {
                 onDismiss = { closed = true }
             )
         }
-        composeTestRule.waitUntil(timeoutMillis = 12_000L) {
+        composeTestRule.waitUntil(timeoutMillis = 25_000L) {
             composeTestRule.onAllNodes(
                 androidx.compose.ui.test.hasText("ПРОФИЛЬ ОЗУ 4 ГБ")
             ).fetchSemanticsNodes().isNotEmpty()

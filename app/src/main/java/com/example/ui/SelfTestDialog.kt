@@ -66,15 +66,20 @@ fun SelfTestDialog(
     fun runCheck() {
         isRunning = true
         scope.launch {
-            val res = withContext(Dispatchers.IO) {
-                SelfTestEngine.runFullDiagnostics(
-                    context = context,
-                    boundUseCasesSummary = boundUseCasesSummary,
-                    eglRecordableOk = eglRecordableOk
-                )
+            try {
+                val res = withContext(Dispatchers.IO) {
+                    SelfTestEngine.runFullDiagnostics(
+                        context = context,
+                        boundUseCasesSummary = boundUseCasesSummary,
+                        eglRecordableOk = eglRecordableOk
+                    )
+                }
+                report = res
+            } catch (e: Exception) {
+                probeMessage = "Ошибка диагностики: ${e.message ?: e.javaClass.simpleName}"
+            } finally {
+                isRunning = false
             }
-            report = res
-            isRunning = false
         }
     }
 

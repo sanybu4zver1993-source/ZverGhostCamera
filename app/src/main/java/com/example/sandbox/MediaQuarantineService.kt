@@ -86,16 +86,18 @@ class MediaQuarantineService : Service() {
                     )
                     cleanBytes = sanitized
                     verdict = v
-                    ioPool.execute {
-                        try {
-                            ParcelFileDescriptor.AutoCloseOutputStream(outPfd).use { os ->
-                                if (v.accepted && cleanBytes.isNotEmpty()) {
+                    if (!v.accepted || cleanBytes.isEmpty()) {
+                        try { outPfd.close() } catch (_: Exception) {}
+                    } else {
+                        ioPool.execute {
+                            try {
+                                ParcelFileDescriptor.AutoCloseOutputStream(outPfd).use { os ->
                                     os.write(cleanBytes)
                                     os.flush()
                                 }
+                            } catch (_: Exception) {
+                                try { outPfd.close() } catch (_: Exception) {}
                             }
-                        } catch (_: Exception) {
-                            try { outPfd.close() } catch (_: Exception) {}
                         }
                     }
                 }
