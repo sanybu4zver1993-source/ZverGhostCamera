@@ -7,6 +7,7 @@ import android.net.Uri
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -56,6 +57,7 @@ import com.example.crypto.VaultMigrator
 import com.example.crypto.VaultCleanExporter
 import com.example.crypto.BaitGalleryGenerator
 import com.example.crypto.ZverBackupEngine
+import com.example.sandbox.MediaQuarantineCoordinator
 import com.example.security.ZverPrefs
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -166,6 +168,7 @@ fun GhostVaultDialog(
     var proofVerifyResult by remember { mutableStateOf<GhostCryptoVault.ProofVerificationResult?>(null) }
     var vaultDiagReportText by remember { mutableStateOf<String?>(null) }
     var isRunningVaultDiag by remember { mutableStateOf(false) }
+    var isImportingQuarantine by remember { mutableStateOf(false) }
     var statusMessage by remember { mutableStateOf<String?>(null) }
 
     val scrambleEnabled = remember { ZverPrefs.isPinScrambleEnabled(context) }
@@ -359,6 +362,36 @@ fun GhostVaultDialog(
                 statusMessage = "ОШИБКА ИМПОРТА .ZVB: ${e.message}"
             } finally {
                 isZvbBusy = false
+            }
+        }
+    }
+
+    val quarantineMediaPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri: Uri? ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        isImportingQuarantine = true
+        statusMessage = "🛡️ 2-СЛОЙНЫЙ КАРАНТИН (:sandbox_media)..."
+        scope.launch {
+            try {
+                val targetProf = unlockedProfile ?: GhostCryptoVault.activeProfile
+                val result = withContext(Dispatchers.IO) {
+                    MediaQuarantineCoordinator.importUriThroughTwoLayerQuarantine(
+                        context = context,
+                        uri = uri,
+                        targetProfile = targetProf
+                    )
+                }
+                if (result.admitted) {
+                    statusMessage = "✅ КАРАНТИН OK: ${result.layer2NoteRu}"
+                    refreshFiles()
+                } else {
+                    statusMessage = "⛔ ОТКЛОНЕНО КАРАНТИНОМ: ${result.layer2NoteRu}"
+                }
+            } catch (e: Exception) {
+                statusMessage = "⛔ СБОЙ КАРАНТИНА: ${e.message}"
+            } finally {
+                isImportingQuarantine = false
             }
         }
     }
@@ -2352,6 +2385,33 @@ fun GhostVaultDialog(
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
+                        }
+
+                        Spacer(modifier = Modifier.height(6.dp))
+                        OutlinedButton(
+                            enabled = !isImportingQuarantine && !isZvbBusy,
+                            onClick = {
+                                quarantineMediaPicker.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
+                                )
+                            },
+                            shape = RoundedCornerShape(6.dp),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, CyberCyan.copy(alpha = 0.7f)),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("vault_quarantine_import_btn")
+                        ) {
+                            Text(
+                                text = if (isImportingQuarantine) "⏳ ОЧИСТКА В :sandbox_media..." else "🛡️ ИМПОРТ В КАРАНТИН (:sandbox_media)",
+                                color = CyberCyan,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 10.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
 
                         Spacer(modifier = Modifier.height(8.dp))

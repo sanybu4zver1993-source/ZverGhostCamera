@@ -37,6 +37,7 @@ import com.example.assist.AutomationRouter
 import com.example.assist.ByokManager
 import com.example.crypto.GhostCryptoVault
 import com.example.security.CamouflageManager
+import com.example.security.ScreenStealthGuard
 import com.example.security.SentinelEngine
 import com.example.security.ZverPrefs
 import com.example.ui.DecoyCalculatorScreen
@@ -111,8 +112,18 @@ class MainActivity : ComponentActivity() {
 
     private val isScreenBeingRecorded = mutableStateOf(false)
     private var screenRecCallback: Consumer<Int>? = null
+    private var screenCaptureCallback: Any? = null
 
     private var forceVaultSecureOverride: Boolean = false
+
+    private fun triggerStealthBlackoutFromGuard() {
+        val camo = CamouflageManager.getCurrentCamouflage(this)
+        if (camo == CamouflageManager.CamouflageMode.CALCULATOR) {
+            onLockGateTrigger?.invoke()
+        } else {
+            onBlackoutToggleTrigger?.invoke()
+        }
+    }
 
     private fun applyScreenCapturePolicy() {
         try {
@@ -171,18 +182,46 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            try {
+                val capCb = android.app.Activity.ScreenCaptureCallback {
+                    ScreenStealthGuard.handleScreenshotCapture(
+                        context = this,
+                        vaultForceSecure = forceVaultSecureOverride,
+                        onStealthBlackout = { runOnUiThread { triggerStealthBlackoutFromGuard() } },
+                        onLockToCamouflage = { runOnUiThread { onLockGateTrigger?.invoke() } }
+                    )
+                }
+                screenCaptureCallback = capCb
+                registerScreenCaptureCallback(mainExecutor, capCb)
+            } catch (_: Throwable) {
+                screenCaptureCallback = null
+            }
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
             try {
                 val cb = Consumer<Int> { state ->
-                    isScreenBeingRecorded.value =
-                        (state == WindowManager.SCREEN_RECORDING_STATE_VISIBLE) &&
-                            (forceVaultSecureOverride || ZverPrefs.isScreenRecBlockEnabled(this))
+                    val visible = (state == WindowManager.SCREEN_RECORDING_STATE_VISIBLE)
+                    val outcome = ScreenStealthGuard.handleScreenRecordingState(
+                        context = this,
+                        isRecordingVisible = visible,
+                        vaultForceSecure = forceVaultSecureOverride,
+                        onStealthBlackout = { runOnUiThread { triggerStealthBlackoutFromGuard() } },
+                        onLockToCamouflage = { runOnUiThread { onLockGateTrigger?.invoke() } }
+                    )
+                    isScreenBeingRecorded.value = visible && outcome.triggered
                 }
                 screenRecCallback = cb
                 val initialState = windowManager.addScreenRecordingCallback(mainExecutor, cb)
-                isScreenBeingRecorded.value =
-                    (initialState == WindowManager.SCREEN_RECORDING_STATE_VISIBLE) &&
-                        (forceVaultSecureOverride || ZverPrefs.isScreenRecBlockEnabled(this))
+                val initialVisible = (initialState == WindowManager.SCREEN_RECORDING_STATE_VISIBLE)
+                val initialOutcome = ScreenStealthGuard.handleScreenRecordingState(
+                    context = this,
+                    isRecordingVisible = initialVisible,
+                    vaultForceSecure = forceVaultSecureOverride,
+                    onStealthBlackout = { runOnUiThread { triggerStealthBlackoutFromGuard() } },
+                    onLockToCamouflage = { runOnUiThread { onLockGateTrigger?.invoke() } }
+                )
+                isScreenBeingRecorded.value = initialVisible && initialOutcome.triggered
             } catch (_: Throwable) {
                 screenRecCallback = null
                 isScreenBeingRecorded.value = false
@@ -192,6 +231,14 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         super.onStop()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            try {
+                (screenCaptureCallback as? android.app.Activity.ScreenCaptureCallback)?.let {
+                    unregisterScreenCaptureCallback(it)
+                }
+            } catch (_: Throwable) {}
+            screenCaptureCallback = null
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
             try {
                 screenRecCallback?.let { windowManager.removeScreenRecordingCallback(it) }

@@ -35,6 +35,8 @@ import com.example.crypto.GhostCryptoVault
 import com.example.crypto.VaultCleanExporter
 import com.example.security.BridgeManager
 import com.example.security.CamouflageManager
+import com.example.security.OpsecSurfaceScanner
+import com.example.security.ScreenStealthGuard
 import com.example.security.SecureClipboard
 import com.example.security.ZverPrefs
 import kotlinx.coroutines.Dispatchers
@@ -99,6 +101,9 @@ fun GhostSettingsDialog(
     var snatchLock by remember { mutableStateOf(ZverPrefs.isSnatchProtectionEnabled(context)) }
     var flipDisguise by remember { mutableStateOf(ZverPrefs.isFlipToDisguiseEnabled(context)) }
     var screenRecBlock by remember { mutableStateOf(ZverPrefs.isScreenRecBlockEnabled(context)) }
+    var screenPanicMode by remember { mutableStateOf(ZverPrefs.getScreenPanicMode(context)) }
+    val stealthGuardStatus = remember { ScreenStealthGuard.getStatus(context) }
+    val hygieneSurface = remember { OpsecSurfaceScanner.scanSurface(context) }
     var gcf3EnvelopeEnabled by remember { mutableStateOf(ZverPrefs.isGcf3EnvelopeEnabled(context)) }
     var mp4FaststartEnabled by remember { mutableStateOf(ZverPrefs.isMp4FaststartEnabled(context)) }
     var externalBridgeEnabled by remember {
@@ -375,6 +380,77 @@ fun GhostSettingsDialog(
                                 ZverPrefs.setScreenRecBlockEnabled(context, it)
                                 com.example.MainActivity.onScreenCapturePolicyChanged?.invoke()
                                 onStatusMessage(if (it) "СКРИНШОТЫ И ЗАПИСЬ ЗАБЛОКИРОВАНЫ" else "СКРИНШОТЫ И ЗАПИСЬ РАЗРЕШЕНЫ")
+                            }
+                            Text(
+                                text = "Реакция стелс-щита (скриншот/запись в Сейфе или при включённом блоке):",
+                                color = CyberMuted,
+                                fontSize = 10.sp,
+                                modifier = Modifier.padding(top = 4.dp, bottom = 4.dp)
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(bottom = 6.dp)
+                                    .testTag("settings_screen_panic_mode_row"),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                ScreenStealthGuard.ScreenPanicMode.entries.forEach { mode ->
+                                    val isSel = screenPanicMode == mode
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .heightIn(min = 48.dp)
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .background(if (isSel) NeonCyan else CyberSurface)
+                                            .border(1.dp, if (isSel) NeonCyan else CyberBorder, RoundedCornerShape(6.dp))
+                                            .clickable {
+                                                screenPanicMode = mode
+                                                ZverPrefs.setScreenPanicMode(context, mode)
+                                                onStatusMessage("СТЕЛС-РЕАКЦИЯ: ${mode.labelRu}")
+                                            }
+                                            .padding(horizontal = 6.dp, vertical = 6.dp)
+                                            .testTag("settings_panic_mode_${mode.name.lowercase()}")
+                                    ) {
+                                        Text(
+                                            text = mode.shortRu,
+                                            color = if (isSel) Color.Black else Color.White,
+                                            fontFamily = FontFamily.Monospace,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 9.5.sp,
+                                            maxLines = 2
+                                        )
+                                    }
+                                }
+                            }
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(bottom = 6.dp)
+                                    .background(CyberSurface, RoundedCornerShape(6.dp))
+                                    .border(1.dp, CyberBorder, RoundedCornerShape(6.dp))
+                                    .padding(horizontal = 8.dp, vertical = 6.dp)
+                                    .testTag("settings_hygiene_badge")
+                            ) {
+                                Text(
+                                    text = "🛡️ EOL-Щит: ${hygieneSurface.eolShield.summaryRu}",
+                                    color = if (hygieneSurface.eolShield.isEolOrOver365d) CyberRed else NeonCyan,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 9.5.sp
+                                )
+                                Text(
+                                    text = "${hygieneSurface.webViewHygiene.summaryRu} • ${hygieneSurface.shizukuAudit.summaryRu}",
+                                    color = CyberMuted,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 9.sp
+                                )
+                                Text(
+                                    text = "Стелс-щит: ${stealthGuardStatus.lastActionSummary}",
+                                    color = CyberMuted,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 9.sp
+                                )
                             }
                             SecurityToggleRow(
                                 title = "Мост для чатов и ИИ (Телеграм / Браузер)",

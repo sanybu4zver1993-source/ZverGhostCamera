@@ -292,6 +292,59 @@ object SelfTestEngine {
             detail = "Private DNS=$dnsStr | DevOptions=${opsec.devOptionsEnabled}"
         )
 
+        // 11. EOL-Shield + WebView + Shizuku Hygiene Audit (Часть Л)
+        val eol = opsec.eolShield
+        val wv = opsec.webViewHygiene
+        val shizuku = opsec.shizukuAudit
+        val hygieneStatus = when {
+            eol.isEolOrOver365d -> CheckStatus.FAIL
+            eol.isPatchStaleOver180d || wv.isStaleOver90d || (shizuku.installed && opsec.adbEnabled) -> CheckStatus.WARN
+            else -> CheckStatus.PASS
+        }
+        items += SelfTestItem(
+            id = "eol_webview_shizuku",
+            title = "EOL-Щит, WebView & Shizuku",
+            status = hygieneStatus,
+            summary = eol.summaryRu,
+            detail = "${wv.summaryRu} | ${shizuku.summaryRu}"
+        )
+
+        // 12. OPSEC Baseline Drift Check (Часть Л)
+        val drift = opsec.driftReport
+        val driftStatus = when {
+            !drift.hasBaseline -> CheckStatus.WARN
+            drift.hasHighRiskDrift -> CheckStatus.FAIL
+            drift.hasDrift -> CheckStatus.WARN
+            else -> CheckStatus.PASS
+        }
+        items += SelfTestItem(
+            id = "opsec_drift",
+            title = "Контроль дрейфа OPSEC",
+            status = driftStatus,
+            summary = drift.summaryRu,
+            detail = if (drift.hasBaseline) {
+                "Отклонений: ${drift.driftItems.size} | Снят эталон"
+            } else {
+                "Нажми «📌 ЭТАЛОН OPSEC» внизу, чтобы зафиксировать безопасное состояние"
+            }
+        )
+
+        // 13. Isolated :sandbox_media Quarantine + ScreenStealthGuard (Часть Л)
+        val manifestSandbox = com.example.sandbox.MediaQuarantineCoordinator.verifyIsolatedManifestDeclaration(context)
+        val stealthStatus = ScreenStealthGuard.getStatus(context)
+        val sandboxCheckStatus = when {
+            !manifestSandbox.isStrictlyIsolated -> CheckStatus.FAIL
+            stealthStatus.activeRecordingDetected -> CheckStatus.FAIL
+            else -> CheckStatus.PASS
+        }
+        items += SelfTestItem(
+            id = "sandbox_media",
+            title = "Карантин :sandbox_media & Стелс-Щит",
+            status = sandboxCheckStatus,
+            summary = manifestSandbox.summaryRu,
+            detail = "Режим стелс-экрана: ${stealthStatus.mode.shortRu} | ${stealthStatus.lastActionSummary}"
+        )
+
         val passCount = items.count { it.status == CheckStatus.PASS }
         val warnCount = items.count { it.status == CheckStatus.WARN }
         val failCount = items.count { it.status == CheckStatus.FAIL }

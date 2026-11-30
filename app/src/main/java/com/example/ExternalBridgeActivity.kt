@@ -10,6 +10,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.provider.MediaStore
 import android.view.ViewGroup
@@ -105,8 +106,10 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.camera.ExifStripper
 import com.example.camera.Mp4Sanitizer
 import com.example.crypto.GhostCryptoVault
+import com.example.security.ScreenStealthGuard
 import com.example.security.ZverPrefs
 import com.example.ui.theme.MyApplicationTheme
+import java.util.function.Consumer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -146,6 +149,8 @@ enum class BridgeLaunchMode {
 class ExternalBridgeActivity : ComponentActivity() {
 
     private var wasVaultUnlockedOnEntry = false
+    private var bridgeScreenCaptureCallback: Any? = null
+    private var bridgeScreenRecCallback: Consumer<Int>? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
@@ -185,6 +190,82 @@ class ExternalBridgeActivity : ComponentActivity() {
                     )
                 }
             }
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            try {
+                val capCb = Activity.ScreenCaptureCallback {
+                    val res = ScreenStealthGuard.handleScreenshotCapture(
+                        context = this,
+                        vaultForceSecure = true
+                    )
+                    if (res.triggered) {
+                        runOnUiThread {
+                            setResult(Activity.RESULT_CANCELED)
+                            finish()
+                        }
+                    }
+                }
+                bridgeScreenCaptureCallback = capCb
+                registerScreenCaptureCallback(mainExecutor, capCb)
+            } catch (_: Throwable) {
+                bridgeScreenCaptureCallback = null
+            }
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+            try {
+                val recCb = Consumer<Int> { state ->
+                    if (state == WindowManager.SCREEN_RECORDING_STATE_VISIBLE) {
+                        val res = ScreenStealthGuard.handleScreenRecordingState(
+                            context = this,
+                            isRecordingVisible = true,
+                            vaultForceSecure = true
+                        )
+                        if (res.triggered) {
+                            runOnUiThread {
+                                setResult(Activity.RESULT_CANCELED)
+                                finish()
+                            }
+                        }
+                    }
+                }
+                bridgeScreenRecCallback = recCb
+                val initState = windowManager.addScreenRecordingCallback(mainExecutor, recCb)
+                if (initState == WindowManager.SCREEN_RECORDING_STATE_VISIBLE) {
+                    val res = ScreenStealthGuard.handleScreenRecordingState(
+                        context = this,
+                        isRecordingVisible = true,
+                        vaultForceSecure = true
+                    )
+                    if (res.triggered) {
+                        setResult(Activity.RESULT_CANCELED)
+                        finish()
+                    }
+                }
+            } catch (_: Throwable) {
+                bridgeScreenRecCallback = null
+            }
+        }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            try {
+                (bridgeScreenCaptureCallback as? Activity.ScreenCaptureCallback)?.let {
+                    unregisterScreenCaptureCallback(it)
+                }
+            } catch (_: Throwable) {}
+            bridgeScreenCaptureCallback = null
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+            try {
+                bridgeScreenRecCallback?.let { windowManager.removeScreenRecordingCallback(it) }
+            } catch (_: Throwable) {}
+            bridgeScreenRecCallback = null
         }
     }
 

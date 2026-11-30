@@ -49,6 +49,9 @@ object ZverPrefs {
     private const val KEY_GCF3_ENVELOPE_ENABLED = "gcf3_envelope_enabled"
     private const val KEY_MP4_FASTSTART_ENABLED = "mp4_faststart_enabled"
     private const val KEY_MONO_ALLOCATION_MODE = "mono_allocation_mode"
+    private const val KEY_OPSEC_BASELINE_JSON = "opsec_baseline_json"
+    private const val KEY_SCREEN_PANIC_MODE = "screen_panic_mode"
+    private const val KEY_LAST_SCREEN_PANIC_SUMMARY = "last_screen_panic_summary"
 
     enum class VolumeKeyAction(val labelRu: String) {
         SHUTTER_OR_VIDEO("Кадр / Видео"),
@@ -441,4 +444,49 @@ object ZverPrefs {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit().putString(KEY_MONO_ALLOCATION_MODE, mode.name).apply()
     }
+
+    fun getOpsecBaselineJson(context: Context): String? =
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_OPSEC_BASELINE_JSON, null)
+            ?.takeIf { it.isNotBlank() }
+
+    fun setOpsecBaselineJson(context: Context, json: String) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit().putString(KEY_OPSEC_BASELINE_JSON, json).apply()
+    }
+
+    fun clearOpsecBaseline(context: Context) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit().remove(KEY_OPSEC_BASELINE_JSON).apply()
+    }
+
+    fun getScreenPanicMode(context: Context): ScreenStealthGuard.ScreenPanicMode {
+        val raw = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(
+                KEY_SCREEN_PANIC_MODE,
+                ScreenStealthGuard.ScreenPanicMode.STEALTH_LOCK_VAULT.name
+            )
+        return try {
+            ScreenStealthGuard.ScreenPanicMode.valueOf(
+                raw ?: ScreenStealthGuard.ScreenPanicMode.STEALTH_LOCK_VAULT.name
+            )
+        } catch (_: Exception) {
+            ScreenStealthGuard.ScreenPanicMode.STEALTH_LOCK_VAULT
+        }
+    }
+
+    fun setScreenPanicMode(context: Context, mode: ScreenStealthGuard.ScreenPanicMode) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit().putString(KEY_SCREEN_PANIC_MODE, mode.name).apply()
+    }
+
+    fun recordLastScreenPanicSummary(context: Context, summary: String) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit().putString(KEY_LAST_SCREEN_PANIC_SUMMARY, summary.take(220)).apply()
+    }
+
+    fun getLastScreenPanicSummary(context: Context): String? =
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_LAST_SCREEN_PANIC_SUMMARY, null)
+            ?.takeIf { it.isNotBlank() }
 }

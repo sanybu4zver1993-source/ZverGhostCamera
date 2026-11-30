@@ -32,6 +32,8 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.crypto.GhostCryptoVault
 import com.example.crypto.VaultIndexEngine
+import com.example.sandbox.MediaQuarantineCoordinator
+import com.example.security.OpsecSurfaceScanner
 import com.example.security.SecureClipboard
 import com.example.security.SelfTestEngine
 import kotlinx.coroutines.Dispatchers
@@ -58,6 +60,8 @@ fun SelfTestDialog(
     val scope = rememberCoroutineScope()
     var report by remember { mutableStateOf<SelfTestEngine.SelfTestReport?>(null) }
     var isRunning by remember { mutableStateOf(true) }
+    var probeMessage by remember { mutableStateOf<String?>(null) }
+    var isProbingSandbox by remember { mutableStateOf(false) }
 
     fun runCheck() {
         isRunning = true
@@ -230,6 +234,92 @@ fun SelfTestDialog(
                 }
 
                 Spacer(modifier = Modifier.height(8.dp))
+
+                probeMessage?.let { msg ->
+                    Text(
+                        text = msg,
+                        color = CyberGreen,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 10.sp,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 6.dp)
+                            .background(CyberSurface, RoundedCornerShape(6.dp))
+                            .border(1.dp, CyberGreen.copy(alpha = 0.5f), RoundedCornerShape(6.dp))
+                            .padding(horizontal = 8.dp, vertical = 6.dp)
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = {
+                            scope.launch {
+                                val drift = withContext(Dispatchers.IO) {
+                                    OpsecSurfaceScanner.saveOpsecBaseline(context)
+                                }
+                                probeMessage = "📌 ЭТАЛОН OPSEC СОХРАНЁН (${drift.summaryRu})"
+                                onStatusMessage("ЭТАЛОН OPSEC ЗАФИКСИРОВАН")
+                                runCheck()
+                            }
+                        },
+                        enabled = !isRunning,
+                        shape = RoundedCornerShape(8.dp),
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("selftest_save_opsec_baseline_btn")
+                    ) {
+                        Text(
+                            text = "📌 ЭТАЛОН OPSEC",
+                            color = CyberCyan,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            isProbingSandbox = true
+                            scope.launch {
+                                val probe = withContext(Dispatchers.IO) {
+                                    MediaQuarantineCoordinator.runQuarantineSelfProbe(context)
+                                }
+                                isProbingSandbox = false
+                                probeMessage = if (probe.success) {
+                                    "✅ ПРОБА :sandbox_media: ${probe.summaryRu}"
+                                } else {
+                                    "⚠️ ПРОБА :sandbox_media: ${probe.summaryRu}"
+                                }
+                                onStatusMessage(probe.summaryRu)
+                            }
+                        },
+                        enabled = !isProbingSandbox,
+                        shape = RoundedCornerShape(8.dp),
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("selftest_probe_quarantine_btn")
+                    ) {
+                        Text(
+                            text = if (isProbingSandbox) "ПРОБА..." else "🧪 ПРОБА :sandbox_media",
+                            color = CyberGreen,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(6.dp))
 
                 val curReport = report
                 if (curReport != null && (curReport.orphanTempCount > 0 || curReport.expiredTtlCount > 0)) {
