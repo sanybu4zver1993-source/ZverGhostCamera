@@ -49,7 +49,10 @@ object VaultCleanExporter {
         val collectionUri: Uri
 
         if (isVideo) {
-            payloadBytes = Mp4Sanitizer.sanitizeMp4Bytes(plainBytes)
+            payloadBytes = Mp4Sanitizer.sanitizeMp4Bytes(
+                plainBytes,
+                moveMoovToFront = com.example.security.ZverPrefs.isMp4FaststartEnabled(context)
+            )
             ext = "mp4"
             mime = "video/mp4"
             relPath = "${Environment.DIRECTORY_MOVIES}/$EXPORT_SUBDIR"

@@ -99,6 +99,8 @@ fun GhostSettingsDialog(
     var snatchLock by remember { mutableStateOf(ZverPrefs.isSnatchProtectionEnabled(context)) }
     var flipDisguise by remember { mutableStateOf(ZverPrefs.isFlipToDisguiseEnabled(context)) }
     var screenRecBlock by remember { mutableStateOf(ZverPrefs.isScreenRecBlockEnabled(context)) }
+    var gcf3EnvelopeEnabled by remember { mutableStateOf(ZverPrefs.isGcf3EnvelopeEnabled(context)) }
+    var mp4FaststartEnabled by remember { mutableStateOf(ZverPrefs.isMp4FaststartEnabled(context)) }
     var externalBridgeEnabled by remember {
         mutableStateOf(BridgeManager.isAnyBridgeAliasEnabled(context) || ZverPrefs.isExternalBridgeEnabled(context))
     }
@@ -385,6 +387,26 @@ fun GhostSettingsDialog(
                                 onStatusMessage(
                                     if (it) "МОСТ ДЛЯ ЧАТОВ И ИИ: ВКЛ" else "МОСТ ВЫКЛЮЧЕН (ПОЛНАЯ СКРЫТНОСТЬ)"
                                 )
+                            }
+                            SecurityToggleRow(
+                                title = "GCF3-конверт для новых файлов",
+                                subtitle = "128Б заголовок: per-file DEK + keyId HMAC-SHA256 + защита от слияния чанков (100% совместимо с GCF2)",
+                                checked = gcf3EnvelopeEnabled,
+                                testTag = "settings_gcf3_toggle"
+                            ) {
+                                gcf3EnvelopeEnabled = it
+                                ZverPrefs.setGcf3EnvelopeEnabled(context, it)
+                                onStatusMessage(if (it) "КОНВЕРТ GCF3 (DEK): ВКЛ ДЛЯ НОВЫХ ЗАПИСЕЙ" else "КОНВЕРТ GCF2: СТАНДАРТ")
+                            }
+                            SecurityToggleRow(
+                                title = "MP4 Faststart (moov перед mdat)",
+                                subtitle = "Переносит индекс moov в начало MP4 с точным сдвигом stco/co64 — быстрый старт стриминга без скачивания конца файла",
+                                checked = mp4FaststartEnabled,
+                                testTag = "settings_mp4_faststart_toggle"
+                            ) {
+                                mp4FaststartEnabled = it
+                                ZverPrefs.setMp4FaststartEnabled(context, it)
+                                onStatusMessage(if (it) "MP4 FASTSTART: ВКЛ (moov В НАЧАЛЕ)" else "MP4 FASTSTART: ВЫКЛ")
                             }
                             OutlinedButton(
                                 onClick = {
@@ -1192,6 +1214,7 @@ private fun SecurityToggleRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .heightIn(min = 48.dp)
             .let { if (testTag != null) it.testTag(testTag) else it }
             .padding(vertical = 3.dp)
             .background(CyberSurface, RoundedCornerShape(8.dp))

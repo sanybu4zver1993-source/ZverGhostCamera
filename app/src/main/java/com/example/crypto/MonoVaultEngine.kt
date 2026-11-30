@@ -57,6 +57,12 @@ object MonoVaultEngine {
 
     private val secureRandom = SecureRandom()
 
+    @Volatile
+    internal var testAesKeyProvider: ((String) -> SecretKey)? = null
+
+    @Volatile
+    internal var testSigningKeyPair: KeyPair? = null
+
     enum class ContainerAllocationMode(
         val zoneSizeBytes: Long,
         val labelRu: String,
@@ -320,6 +326,7 @@ object MonoVaultEngine {
 
     @Synchronized
     private fun getOrCreateKey(alias: String): SecretKey {
+        testAesKeyProvider?.let { return it(alias) }
         val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
         if (keyStore.containsAlias(alias)) {
             val entry = keyStore.getEntry(alias, null) as? KeyStore.SecretKeyEntry
@@ -343,6 +350,7 @@ object MonoVaultEngine {
 
     @Synchronized
     private fun getOrCreateSigningKeyPair(): KeyPair {
+        testSigningKeyPair?.let { return it }
         val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
         if (keyStore.containsAlias(KS_ALIAS_SIGN)) {
             val entry = keyStore.getEntry(KS_ALIAS_SIGN, null) as? KeyStore.PrivateKeyEntry

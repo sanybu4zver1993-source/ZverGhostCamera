@@ -115,7 +115,6 @@ object VaultMigrator {
         var migratedCount = 0
         var skippedGcf3 = 0
         var failedCount = 0
-        var stoppedLowSpace = false
 
         allFiles.forEachIndexed { idx, file ->
             onProgress?.invoke(idx + 1, allFiles.size, file.name)
@@ -143,7 +142,6 @@ object VaultMigrator {
                 results.add(res)
                 if (res.migrated) migratedCount++ else failedCount++
             } catch (e: StorageBudget.InsufficientStorageException) {
-                stoppedLowSpace = true
                 failedCount++
                 results.add(
                     SingleFileResult(
@@ -180,7 +178,7 @@ object VaultMigrator {
             migratedCount = migratedCount,
             skippedGcf3Count = skippedGcf3,
             failedCount = failedCount,
-            stoppedDueToLowSpace = stoppedLowSpace,
+            stoppedDueToLowSpace = false,
             rollbackBackupDir = rollbackDir?.takeIf { it.exists() && (it.listFiles()?.isNotEmpty() == true) },
             fileResults = results
         )

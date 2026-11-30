@@ -726,13 +726,23 @@ class CaptureManager(
             val encStart = System.currentTimeMillis()
             val snap = keySnapshot ?: GhostCryptoVault.captureKeySnapshot(appContext)
             val targetFile = try {
-                GhostCryptoVault.writeEncryptedAtomicallyWithKey(
-                    context = appContext,
-                    explicitKey = snap.key,
-                    explicitProfile = snap.profile,
-                    prefix = GhostCryptoVault.MEDIA_PHOTO
-                ) { stream ->
-                    stream.write(payload)
+                if (ZverPrefs.isGcf3EnvelopeEnabled(appContext)) {
+                    GhostCryptoVault.encryptBytesToVaultGcf3(
+                        context = appContext,
+                        plainBytes = payload,
+                        prefix = GhostCryptoVault.MEDIA_PHOTO,
+                        explicitKey = snap.key,
+                        explicitProfile = snap.profile
+                    )
+                } else {
+                    GhostCryptoVault.writeEncryptedAtomicallyWithKey(
+                        context = appContext,
+                        explicitKey = snap.key,
+                        explicitProfile = snap.profile,
+                        prefix = GhostCryptoVault.MEDIA_PHOTO
+                    ) { stream ->
+                        stream.write(payload)
+                    }
                 }
             } catch (e: Exception) {
                 throw IOException("Streaming capture failed", e)

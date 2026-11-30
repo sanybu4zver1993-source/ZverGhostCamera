@@ -390,3 +390,29 @@
 - **Локальные тесты:** `gradle :app:testDebugUnitTest --offline --console=plain` -> **BUILD SUCCESSFUL in 2m 28s**, **137/137 PASS** (`0 failures, 0 errors, 0 skipped` по **28** тестовым классам, включая `PartIVaultKeyAndPlayerTest`: **8/8 PASS** — проверка архивирования эпох и `probeLegacyPinForProfile`, `changePinAuthorized`, изоляция `VaultIndexEngine`, инвалидация `CaptureKeySnapshot`, `classifyDecryptFailure`, 4-чанковый LRU `EncryptedMediaDataSource` + `Gcf2Media3DataSource`, Robolectric Compose UI-тесты `GhostVaultDialog` и `VaultVideoPlayer` на ширине `360dp`).
 - **На физическом устройстве Redmi 13C (`23108RN04Y`, Android 15):** живое воспроизведение Media3 `ExoPlayer` поверх `GCF2`/MP4, автоповорот полноэкранного плеера и проверка реальных исторических `.gcf` файлов на устройстве — `UNVERIFIED` до живого теста на смартфоне.
 
+---
+
+## 2026-11-30 — Часть К (Конверт GCF3 + per-file DEK, Защита от ENOSPC, Мигратор 1-к-1 с SHA-256, Адаптивный Монолит и MP4 Faststart)
+
+### 1. Реализованные изменения
+- **Крипто-конверт `GCF3` (`GcfChunkedCodec.kt`, `EncryptedMediaDataSource.kt`, `GhostCryptoVault.kt`, `CaptureManager.kt`, `ZverBackupEngine.kt`, `ZverPrefs.kt`, `SelfTestEngine.kt`):**
+  - Добавлен 128-байтовый заголовок `GCF3` (`"GCF3"`, `version = 3`, `flags`, `chunkSize`, уникальный `fileId[16]`, `keyId[16] = HmacSHA256(MK, "zver-gcf3-keyid:" || fileId)[0..15]`, `wrapIv[12]`, `wrappedDek[48]` под GCM-AAD всего заголовка, `baseNonce[12]`, `totalPlainSize[8]`, `chunkCount[4]`), с корректным fallback без `FLAG_HAS_HMAC_KEYID` для неэкспортируемых аппаратных ключей `AndroidKeyStore`.
+  - Per-chunk AAD (`"GCF3" + fileId + chunkIndex + totalChunks + isLast + plainLen`) блокирует склейку/подмену чанков между разными файлами и тихое обрезание хвоста; добавлены `Gcf3StreamingWriter`, `verifyGcf3FileAndComputeSha256`, `unwrapGcf3Dek` и потоковый `EncryptedMediaDataSource` для `GCF2` и `GCF3` без временных MP4 на диске.
+  - В `ZverPrefs` добавлен opt-in тумблер `isGcf3EnvelopeEnabled` (по умолчанию `false` для полной обратной совместимости с тестами/старыми сценариями) + тумблер в `GhostSettingsDialog` (`settings_gcf3_toggle`); `SelfTestEngine` учитывает `GCF3` отдельно от `GCF1`.
+- **Защита от переполнения диска `StorageBudget` (`StorageBudget.kt`, `GhostCryptoVault.kt`, `MonoVaultEngine.kt`, `ZverBackupEngine.kt`):**
+  - Введён резерв `250 МБ` (`MIN_SYSTEM_RESERVE_BYTES`) и предупреждение `< 1 ГБ` (`LOW_STORAGE_WARN_BYTES`); используется `StatFs.availableBytes` с безопасным fallback на POSIX `usableSpace` и тест-хуком `availableBytesProviderOverride` для детерминированных ENOSPC-проверок.
+  - Блокирует запись в Сейф, миграцию 1-к-1, операции Монолита и импорт `.zvb` через `InsufficientStorageException` до начала записи.
+- **Отказоустойчивый мигратор `VaultMigrator` (`VaultMigrator.kt`, `GhostVaultDialog.kt`):**
+  - Обновляет файлы `GCF1`/`GCF2` → `GCF3` строго по одному внутри своего профиля (`MAIN`/`DECOY`, никогда не смешивая контуры), с потоковым чтением чанков `256 КБ` для `GCF2`, обязательной обратной проверкой SHA-256 + GCM (`verifyGcf3FileAndComputeSha256`) до замены оригинала, опциональным бэкапом исходного шифротекста в `noBackupFilesDir/migration_rollback_*` и двухшаговой атомарной заменой `.orig.bak` с сохранением имени и метаданных `VaultIndexEngine` (теги, заметка, TTL).
+  - В `GhostVaultDialog.kt` добавлены панель свободного места и счётчиков `GCF3/GCF2/GCF1` (`vault_storage_format_bar`), кнопка 1-к-1 миграции `vault_migrate_gcf3_btn` (`heightIn(min = 48.dp)`) и бейджи `GCF3-DEK` / `GCF2-ПОТОК` / `GCF1`.
+- **Адаптивный Монолит и разреженный зонд (`MonoVaultEngine.kt`, `ZverPrefs.kt`, `GhostVaultDialog.kt`):**
+  - Добавлены режимы сегментации `COMPACT_128MB` (`2×64 МБ`), `BALANCED_256MB` (`2×128 МБ`), `FULL_1GB` (`2×512 МБ`) с автопонижением при нехватке места в `ensureContainerInitialized`, явным `resizeOrInitializeContainer`, проверкой реального разреженного следа через `Os.fstat(fd).st_blocks * 512L` (`probePhysicalSparseBytes`) и переключателем режимов в `GhostVaultDialog` (`vault_mono_mode_row`).
+- **MP4 Faststart (`Mp4Sanitizer.kt`, `GhostCameraScreen.kt`, `GhostVaultDialog.kt`, `VaultCleanExporter.kt`, `ExternalBridgeActivity.kt`, `GhostSettingsDialog.kt`):**
+  - Реализован `moveMoovToFront` + `isMoovBeforeMdat`: переносит `moov` сразу после `ftyp` с точным двухпроходным пересчётом смещений `stco` и 64-битных `co64` и обнулением таймстампов `mvhd/tkhd/mdhd`, управляется тумблером `isMp4FaststartEnabled` (`settings_mp4_faststart_toggle`, по умолчанию `true`).
+
+### 2. Верификация Части К
+- **Сборка:** `compile_applet` -> **Build succeeded - the applet is compiled**.
+- **Локальные тесты:** `gradle :app:testDebugUnitTest --offline --console=plain` -> **BUILD SUCCESSFUL in 2m 42s**, **144/144 PASS** (`0 failures, 0 errors, 0 skipped` по **29** тестовым классам, включая `PartKVaultUpgradeAndStorageTest`: **7/7 PASS** — проверка 128Б заголовка `GCF3`, DEK wrapping, `HMAC keyId`, anti-splice/tail-truncation, `EncryptedMediaDataSource` по `GCF3`, `VaultMigrator` 1-к-1 с сохранением SHA-256 и `VaultIndexEngine` + остановка при ENOSPC, `StorageBudget` ENOSPC-блокировки, `MonoVaultEngine` `COMPACT_128MB` read/write roundtrip, `Mp4Sanitizer` Faststart со сдвигом `stco`/`co64`, Robolectric Compose UI-тесты `GhostSettingsDialog` и `GhostVaultDialog` на `360dp` с `48.dp` тач-таргетами).
+- **На физическом устройстве Redmi 13C (`23108RN04Y`, Android 15):** живая работа `StatFs`/`fstat` sparse-файлов на eMMC 5.1, скорость миграции крупных видео и воспроизведение MP4 Faststart через Media3 — `UNVERIFIED` до проверки на устройстве.
+
+

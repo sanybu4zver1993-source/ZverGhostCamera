@@ -595,7 +595,11 @@ fun GhostCameraScreen(
                                 if (rawMp4 != null && rawMp4.exists() && rawMp4.length() > 0L) {
                                     val stageDir = GhostCryptoVault.getVideoStageDir(context)
                                     cleanMp4 = File(stageDir, "visor_bg_${System.currentTimeMillis()}.mp4")
-                                    val sanitized = Mp4Sanitizer.sanitizeMp4File(rawMp4, cleanMp4)
+                                    val sanitized = Mp4Sanitizer.sanitizeMp4File(
+                                        rawMp4,
+                                        cleanMp4,
+                                        moveMoovToFront = ZverPrefs.isMp4FaststartEnabled(context)
+                                    )
                                     val targetInput = if (sanitized && cleanMp4.exists()) cleanMp4 else rawMp4
                                     if (ramOnlySnapshot) {
                                         GhostCryptoVault.addRamShot(targetInput.readBytes(), isVideo = true)
@@ -642,7 +646,11 @@ fun GhostCameraScreen(
                                 if (rawMp4 != null && rawMp4.exists() && rawMp4.length() > 0L) {
                                     val stageDir = GhostCryptoVault.getVideoStageDir(context)
                                     cleanMp4 = File(stageDir, "tl_bg_${System.currentTimeMillis()}.mp4")
-                                    val sanitized = Mp4Sanitizer.sanitizeMp4File(rawMp4, cleanMp4)
+                                    val sanitized = Mp4Sanitizer.sanitizeMp4File(
+                                        rawMp4,
+                                        cleanMp4,
+                                        moveMoovToFront = ZverPrefs.isMp4FaststartEnabled(context)
+                                    )
                                     val targetInput = if (sanitized && cleanMp4.exists()) cleanMp4 else rawMp4
                                     if (ramOnlySnapshot) {
                                         GhostCryptoVault.addRamShot(targetInput.readBytes(), isVideo = true)
@@ -1090,7 +1098,11 @@ fun GhostCameraScreen(
                                 scope.launch(Dispatchers.IO) {
                                     val cleanVideoFile = File(videoStageDir, "clean_video_${System.currentTimeMillis()}.mp4")
                                     try {
-                                        val sanitized = Mp4Sanitizer.sanitizeMp4File(tempVideoFile, cleanVideoFile)
+                                        val sanitized = Mp4Sanitizer.sanitizeMp4File(
+                                            tempVideoFile,
+                                            cleanVideoFile,
+                                            moveMoovToFront = ZverPrefs.isMp4FaststartEnabled(context)
+                                        )
                                         val targetInput = if (sanitized && cleanVideoFile.exists()) cleanVideoFile else tempVideoFile
                                         if (ZverPrefs.isRamOnlyMode(context)) {
                                             val bytes = targetInput.readBytes()
@@ -1156,7 +1168,11 @@ fun GhostCameraScreen(
                     val stageDir = GhostCryptoVault.getVideoStageDir(context)
                     val cleanMp4 = File(stageDir, "visor_clean_${System.currentTimeMillis()}.mp4")
                     try {
-                        val sanitized = Mp4Sanitizer.sanitizeMp4File(rawMp4, cleanMp4)
+                        val sanitized = Mp4Sanitizer.sanitizeMp4File(
+                            rawMp4,
+                            cleanMp4,
+                            moveMoovToFront = ZverPrefs.isMp4FaststartEnabled(context)
+                        )
                         val targetInput = if (sanitized && cleanMp4.exists()) cleanMp4 else rawMp4
                         if (ZverPrefs.isRamOnlyMode(context)) {
                             val bytes = targetInput.readBytes()
@@ -1365,7 +1381,11 @@ fun GhostCameraScreen(
                 val stageDir = GhostCryptoVault.getVideoStageDir(context)
                 val cleanMp4 = File(stageDir, "tl_clean_${System.currentTimeMillis()}.mp4")
                 try {
-                    val sanitized = Mp4Sanitizer.sanitizeMp4File(rawMp4, cleanMp4)
+                    val sanitized = Mp4Sanitizer.sanitizeMp4File(
+                        rawMp4,
+                        cleanMp4,
+                        moveMoovToFront = ZverPrefs.isMp4FaststartEnabled(context)
+                    )
                     val targetInput = if (sanitized && cleanMp4.exists()) cleanMp4 else rawMp4
                     if (ZverPrefs.isRamOnlyMode(context)) {
                         GhostCryptoVault.addRamShot(targetInput.readBytes(), isVideo = true)

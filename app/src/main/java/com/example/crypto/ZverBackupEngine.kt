@@ -198,7 +198,38 @@ object ZverBackupEngine {
                 onProgress?.invoke(index + 1, files.size)
                 val isVideo = GhostCryptoVault.isVideoFile(file)
 
-                if (GhostCryptoVault.isGcf2File(file)) {
+                if (GhostCryptoVault.isGcf3File(file)) {
+                    val gcf3Header = GcfChunkedCodec.readGcf3Header(file)
+                        ?: throw IOException("Повреждён GCF3: ${file.name}")
+                    val resolvedKey = GhostCryptoVault.resolveAuthorizedSameProfileKeyForGcf2(context, file, profile)
+                        ?: throw javax.crypto.AEADBadTagException("Не найден ключ для ${file.name}")
+                    val dek = GcfChunkedCodec.unwrapGcf3Dek(gcf3Header, resolvedKey)
+                    val entryMetaBytes = JSONObject().apply {
+                        put("name", file.name)
+                        put("last_modified_ms", file.lastModified())
+                        put("is_video", isVideo)
+                        put("plain_size", gcf3Header.totalPlainSize)
+                    }.toString().toByteArray(Charsets.UTF_8)
+                    try {
+                        writtenArchiveBytes += writeEncryptedFrame(dos, headerBytes, FRAME_ENTRY_HEADER, frameSeq++, backupKey, entryMetaBytes)
+                    } finally {
+                        Arrays.fill(entryMetaBytes, 0.toByte())
+                    }
+
+                    RandomAccessFile(file, "r").use { raf ->
+                        for (c in 0 until gcf3Header.chunkCount) {
+                            val plainChunk = GcfChunkedCodec.decryptGcf3Chunk(raf, gcf3Header, c, dek)
+                            try {
+                                writtenArchiveBytes += writeEncryptedFrame(
+                                    dos, headerBytes, FRAME_ENTRY_CHUNK, frameSeq++, backupKey, plainChunk, plainChunk.size
+                                )
+                                totalPlainBytes += plainChunk.size
+                            } finally {
+                                Arrays.fill(plainChunk, 0.toByte())
+                            }
+                        }
+                    }
+                } else if (GhostCryptoVault.isGcf2File(file)) {
                     val gcf2Header = GcfChunkedCodec.readHeader(file)
                         ?: throw IOException("Повреждён GCF2: ${file.name}")
                     val resolvedKey = GhostCryptoVault.resolveAuthorizedSameProfileKeyForGcf2(context, file, profile)
@@ -391,6 +422,7 @@ object ZverBackupEngine {
                 }
 
                 val targetKey = GhostCryptoVault.getActiveVaultKey(context)
+                val preferGcf3 = com.example.security.ZverPrefs.isGcf3EnvelopeEnabled(context)
                 if (stageTempFile != null) {
                     stageOut?.flush()
                     stageOut?.fd?.sync()
@@ -398,16 +430,24 @@ object ZverBackupEngine {
                     stageOut = null
                     val tmp = stageTempFile!!
                     stageTempFile = null
+                    StorageBudget.requireSpaceForOperation(context, tmp.length() + 4096L, "импорт .ZVB")
                     try {
-                        GcfChunkedCodec.encryptFileAtomically(tmp, destFile, targetKey)
+                        if (preferGcf3) {
+                            GcfChunkedCodec.encryptFileAtomicallyGcf3(tmp, destFile, targetKey)
+                        } else {
+                            GcfChunkedCodec.encryptFileAtomically(tmp, destFile, targetKey)
+                        }
                     } finally {
                         GhostCryptoVault.shredFile(tmp)
                     }
                 } else {
                     val plain = smallBuffer?.toByteArray() ?: ByteArray(0)
                     smallBuffer = null
+                    StorageBudget.requireSpaceForOperation(context, plain.size.toLong() + 4096L, "импорт .ZVB")
                     try {
-                        if (isVideo || plain.size > 1024 * 1024) {
+                        if (preferGcf3) {
+                            GcfChunkedCodec.encryptBytesAtomicallyGcf3(plain, destFile, targetKey)
+                        } else if (isVideo || plain.size > 1024 * 1024) {
                             GcfChunkedCodec.encryptBytesAtomically(plain, destFile, targetKey)
                         } else {
                             // Preserve exact original prefix semantics & store in GCF1

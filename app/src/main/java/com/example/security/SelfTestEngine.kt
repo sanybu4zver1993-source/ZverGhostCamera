@@ -115,15 +115,18 @@ object SelfTestEngine {
             detail = "Порог авто-стопа видео: ${StorageWatchdog.MIN_FREE_BYTES / (1024 * 1024)} MB, lowMemory=${memInfo.lowMemory}"
         )
 
-        // 4. Vault GCF1/GCF2 + Orphans + TTL + MonoVault
+        // 4. Vault GCF1/GCF2/GCF3 + Orphans + TTL + MonoVault
         val files = GhostCryptoVault.listVaultFiles(context, GhostCryptoVault.activeProfile)
         var gcf1Count = 0
         var gcf2Count = 0
+        var gcf3Count = 0
         var badHeaderCount = 0
         for (f in files) {
             val h = GhostCryptoVault.inspectGcfHeader(f)
             if (!h.hasValidMagic) {
                 badHeaderCount++
+            } else if (h.formatVersion.startsWith("GCF3")) {
+                gcf3Count++
             } else if (h.formatVersion.startsWith("GCF2")) {
                 gcf2Count++
             } else {
@@ -158,7 +161,7 @@ object SelfTestEngine {
             id = "vault",
             title = "Сейф (${GhostCryptoVault.activeProfile.name}) & MonoVault",
             status = vaultStatus,
-            summary = "Файлов: ${files.size} (GCF1:$gcf1Count / GCF2:$gcf2Count), Битых: $badHeaderCount",
+            summary = "Файлов: ${files.size} (GCF1:$gcf1Count / GCF2:$gcf2Count / GCF3:$gcf3Count), Битых: $badHeaderCount",
             detail = "Хвосты .tmp: $orphanCount, Просрочено TTL: $expiredCount, Индекс: ${indexMap.size} зап., Монолит: ${if (monoExists) "${monoSizeKb} KB" else "нет"}"
         )
 

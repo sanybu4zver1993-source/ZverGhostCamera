@@ -50,7 +50,9 @@ import com.example.camera.Mp4Sanitizer
 import com.example.crypto.EncryptedMediaDataSource
 import com.example.crypto.GhostCryptoVault
 import com.example.crypto.MonoVaultEngine
+import com.example.crypto.StorageBudget
 import com.example.crypto.VaultIndexEngine
+import com.example.crypto.VaultMigrator
 import com.example.crypto.VaultCleanExporter
 import com.example.crypto.BaitGalleryGenerator
 import com.example.crypto.ZverBackupEngine
@@ -121,6 +123,12 @@ fun GhostVaultDialog(
     var ramShots by remember { mutableStateOf(GhostCryptoVault.listRamShots()) }
     var monoRecords by remember { mutableStateOf(emptyList<MonoVaultEngine.StoredRecord>()) }
     var monoStats by remember { mutableStateOf<MonoVaultEngine.ZoneStats?>(null) }
+    var monoAllocStats by remember { mutableStateOf<MonoVaultEngine.ContainerAllocationStats?>(null) }
+    var formatBreakdown by remember { mutableStateOf<VaultMigrator.FormatBreakdown?>(null) }
+    var freeSpaceBadge by remember { mutableStateOf(StorageBudget.formatFreeSpaceBadge(context)) }
+    var isMigratingGcf3 by remember { mutableStateOf(false) }
+    var migrationProgressText by remember { mutableStateOf<String?>(null) }
+    var isResizingMono by remember { mutableStateOf(false) }
 
     var selectedFile by remember { mutableStateOf<File?>(null) }
     var selectedRamId by remember { mutableStateOf<String?>(null) }
@@ -204,7 +212,7 @@ fun GhostVaultDialog(
             try {
                 cleanupPreviewMedia()
                 if (isVideoFile) {
-                    if (GhostCryptoVault.isGcf2File(file)) {
+                    if (GhostCryptoVault.isStreamableGcfFile(file)) {
                         val ds = withContext(Dispatchers.IO) {
                             GhostCryptoVault.openGcf2DataSourceAuthorized(context, file)
                         }
@@ -243,7 +251,7 @@ fun GhostVaultDialog(
         isVaultLoading = true
         scope.launch {
             try {
-                val (files, idxMap, ram, monoTuple) = withContext(Dispatchers.IO) {
+                val snapshot = withContext(Dispatchers.IO) {
                     val prof = GhostCryptoVault.activeProfile
                     val purged = VaultIndexEngine.purgeExpiredFiles(context, prof)
                     val f = GhostCryptoVault.listVaultFiles(context, prof)
@@ -256,18 +264,24 @@ fun GhostVaultDialog(
                     }
                     val m = MonoVaultEngine.listRecords(context, vol)
                     val mStats = MonoVaultEngine.getZoneStats(context, vol)
-                    listOf(f, idx, r, Triple(m, purged, mStats))
+                    val allocStats = MonoVaultEngine.getAllocationStats(context)
+                    val fmtBreakdown = VaultMigrator.inspectFormatBreakdown(context, prof)
+                    val freeBadge = StorageBudget.formatFreeSpaceBadge(context)
+                    listOf(f, idx, r, Triple(m, purged, mStats), allocStats, fmtBreakdown, freeBadge)
                 }
                 @Suppress("UNCHECKED_CAST")
-                vaultFiles = files as List<File>
+                vaultFiles = snapshot[0] as List<File>
                 @Suppress("UNCHECKED_CAST")
-                vaultIndexMap = idxMap as Map<String, VaultIndexEngine.VaultItemMeta>
+                vaultIndexMap = snapshot[1] as Map<String, VaultIndexEngine.VaultItemMeta>
                 @Suppress("UNCHECKED_CAST")
-                ramShots = ram as List<GhostCryptoVault.RamShot>
+                ramShots = snapshot[2] as List<GhostCryptoVault.RamShot>
                 @Suppress("UNCHECKED_CAST")
-                val triple = monoTuple as Triple<List<MonoVaultEngine.StoredRecord>, Int, MonoVaultEngine.ZoneStats>
+                val triple = snapshot[3] as Triple<List<MonoVaultEngine.StoredRecord>, Int, MonoVaultEngine.ZoneStats>
                 monoRecords = triple.first
                 monoStats = triple.third
+                monoAllocStats = snapshot[4] as MonoVaultEngine.ContainerAllocationStats
+                formatBreakdown = snapshot[5] as VaultMigrator.FormatBreakdown
+                freeSpaceBadge = snapshot[6] as String
                 if (triple.second > 0) {
                     statusMessage = "⏳ АВТО-ШРЕДЕР TTL: УНИЧТОЖЕНО ${triple.second} ФАЙЛ(ОВ)"
                 }
@@ -1340,7 +1354,11 @@ fun GhostVaultDialog(
                                                                     GhostCryptoVault.getVideoStageDir(context),
                                                                     "voice_clean_${System.currentTimeMillis()}.mp4"
                                                                 )
-                                                                val sanitized = Mp4Sanitizer.sanitizeMp4File(preview, cleanCopy)
+                                                                val sanitized = Mp4Sanitizer.sanitizeMp4File(
+                                                                    preview,
+                                                                    cleanCopy,
+                                                                    moveMoovToFront = ZverPrefs.isMp4FaststartEnabled(context)
+                                                                )
                                                                 val srcToStore = if (sanitized && cleanCopy.exists()) cleanCopy else preview.copyTo(cleanCopy, overwrite = true)
                                                                 if (ZverPrefs.isRamOnlyMode(context)) {
                                                                     val bytes = srcToStore.readBytes()
@@ -1668,6 +1686,11 @@ fun GhostVaultDialog(
                             val usedKb = st.totalPayloadBytes / 1024L
                             val capMb = st.zoneCapacityBytes / (1024L * 1024L)
                             val fileMb = st.containerFileBytes / (1024L * 1024L)
+                            val sparseLabel = when {
+                                !st.containerExists -> "не создан"
+                                st.physicalSparseBytes >= 0L -> "разреж. факт ${StorageBudget.formatSizeHuman(st.physicalSparseBytes)}"
+                                else -> "логич. ${fileMb} МБ"
+                            }
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -1678,18 +1701,68 @@ fun GhostVaultDialog(
                                     .testTag("vault_mono_stats_banner")
                             ) {
                                 Text(
-                                    text = "ЗОНА ${st.volume.name} • ЗАПИСЕЙ: ${st.recordCount} • ДАННЫЕ: $usedKb КБ / $capMb МБ",
+                                    text = "ЗОНА ${st.volume.name} [${st.allocationMode.badgeRu}] • ЗАПИСЕЙ: ${st.recordCount} • ДАННЫЕ: $usedKb КБ / $capMb МБ",
                                     color = CyberAmber,
                                     fontFamily = FontFamily.Monospace,
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 10.sp
                                 )
                                 Text(
-                                    text = "Контейнер storage_block.bin: ${if (st.containerExists) "${fileMb} МБ • AAD+ECDSA" else "не создан"}",
+                                    text = "Контейнер storage_block.bin: ${if (st.containerExists) "${fileMb} МБ ($sparseLabel) • AAD+ECDSA" else "не создан • $freeSpaceBadge"}",
                                     color = CyberMuted,
                                     fontFamily = FontFamily.Monospace,
                                     fontSize = 9.sp
                                 )
+                            }
+                        }
+                        val activeMonoMode = monoStats?.allocationMode
+                            ?: monoAllocStats?.mode
+                            ?: ZverPrefs.getMonoAllocationMode(context)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 6.dp)
+                                .testTag("vault_mono_mode_row"),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            MonoVaultEngine.ContainerAllocationMode.entries.forEach { mode ->
+                                val isSel = activeMonoMode == mode
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp)
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(if (isSel) CyberAmber else CyberSurface)
+                                        .border(1.dp, if (isSel) CyberAmber else CyberBorder, RoundedCornerShape(6.dp))
+                                        .clickable(enabled = !isResizingMono) {
+                                            isResizingMono = true
+                                            statusMessage = "⏳ ПЕРЕРАЗМЕР МОНОЛИТА: ${mode.badgeRu}..."
+                                            scope.launch {
+                                                try {
+                                                    val newAlloc = MonoVaultEngine.resizeOrInitializeContainer(context, mode)
+                                                    monoAllocStats = newAlloc
+                                                    statusMessage = "✅ МОНОЛИТ: ${mode.labelRu}"
+                                                    refreshFiles()
+                                                } catch (e: Exception) {
+                                                    statusMessage = "⛔ МОНОЛИТ: ${e.message}"
+                                                } finally {
+                                                    isResizingMono = false
+                                                }
+                                            }
+                                        }
+                                        .padding(horizontal = 6.dp, vertical = 6.dp)
+                                        .testTag("vault_mono_mode_${mode.name.lowercase()}")
+                                ) {
+                                    Text(
+                                        text = if (isResizingMono && isSel) "…" else mode.badgeRu,
+                                        color = if (isSel) Color.Black else CyberAmber,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 10.sp,
+                                        maxLines = 1
+                                    )
+                                }
                             }
                         }
                         if (monoRecords.isEmpty()) {
@@ -1852,6 +1925,87 @@ fun GhostVaultDialog(
                             }
                         }
                     } else {
+                        // Free Storage & Container Format Summary Bar + 1-by-1 GCF3 Upgrade
+                        val bd = formatBreakdown
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 6.dp)
+                                .background(CyberSurface, RoundedCornerShape(6.dp))
+                                .border(1.dp, CyberBorder, RoundedCornerShape(6.dp))
+                                .padding(horizontal = 8.dp, vertical = 5.dp)
+                                .testTag("vault_storage_format_bar"),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = freeSpaceBadge,
+                                color = if (freeSpaceBadge.startsWith("⛔")) CyberRed else if (freeSpaceBadge.startsWith("⚠")) CyberAmber else CyberGreen,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 9.5.sp
+                            )
+                            Text(
+                                text = if (bd != null) {
+                                    "GCF3:${bd.gcf3Count}  GCF2:${bd.gcf2Count}  GCF1:${bd.gcf1Count}"
+                                } else {
+                                    "GCF: …"
+                                },
+                                color = CyberCyan,
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 9.5.sp
+                            )
+                        }
+                        if ((bd?.migratableCount ?: 0) > 0) {
+                            OutlinedButton(
+                                enabled = !isMigratingGcf3,
+                                onClick = {
+                                    isMigratingGcf3 = true
+                                    migrationProgressText = "Подготовка миграции GCF3..."
+                                    scope.launch {
+                                        try {
+                                            val prof = GhostCryptoVault.activeProfile
+                                            val result = withContext(Dispatchers.IO) {
+                                                VaultMigrator.migrateProfileToGcf3(
+                                                    context = context,
+                                                    profile = prof,
+                                                    keepBackupCopy = true
+                                                ) { cur, tot, fname ->
+                                                    scope.launch(Dispatchers.Main) {
+                                                        migrationProgressText = "GCF3 [$cur/$tot]: $fname"
+                                                    }
+                                                }
+                                            }
+                                            statusMessage = result.summaryRu()
+                                            refreshFiles()
+                                        } catch (e: Exception) {
+                                            statusMessage = "ОШИБКА МИГРАЦИИ GCF3: ${e.message}"
+                                        } finally {
+                                            isMigratingGcf3 = false
+                                            migrationProgressText = null
+                                        }
+                                    }
+                                },
+                                shape = RoundedCornerShape(6.dp),
+                                border = androidx.compose.foundation.BorderStroke(1.dp, CyberGreen.copy(alpha = 0.65f)),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(bottom = 6.dp)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("vault_migrate_gcf3_btn")
+                            ) {
+                                Text(
+                                    text = migrationProgressText ?: "⬆️ АПГРЕЙД В GCF3 (SHA-256) • ${bd?.migratableCount ?: 0} ФАЙЛ(ОВ)",
+                                    color = CyberGreen,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 10.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
                         // Search & Filter Bar for Disk Vault
                         if (vaultFiles.isNotEmpty()) {
                             OutlinedTextField(
@@ -1945,6 +2099,7 @@ fun GhostVaultDialog(
                                     }
                                     val sizeKb = remember(file) { file.length() / 1024 }
                                     val isVideo = remember(file) { GhostCryptoVault.isVideoFile(file) }
+                                    val isGcf3 = remember(file) { GhostCryptoVault.isGcf3File(file) }
                                     val isGcf2 = remember(file) { GhostCryptoVault.isGcf2File(file) }
                                     val meta = vaultIndexMap[file.name]
                                     val ttlText = meta?.takeIf { it.hasTtl() }?.formatRemainingRu() ?: ""
@@ -1978,7 +2133,11 @@ fun GhostVaultDialog(
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis
                                                 )
-                                                val containerLabel = if (isGcf2) "GCF2-ПОТОК" else "GCF1"
+                                                val containerLabel = when {
+                                                    isGcf3 -> "GCF3-DEK"
+                                                    isGcf2 -> "GCF2-ПОТОК"
+                                                    else -> "GCF1"
+                                                }
                                                 val ttlPart = if (ttlText.isNotEmpty()) " | ⏳$ttlText" else ""
                                                 Text(
                                                     text = "$dateStr | $sizeKb КБ | $containerLabel$ttlPart",

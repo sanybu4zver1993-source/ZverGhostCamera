@@ -493,7 +493,11 @@ private fun BridgeCameraPane(
                             scope.launch {
                                 try {
                                     val resultIntent = withContext(Dispatchers.IO) {
-                                        val okSan = Mp4Sanitizer.sanitizeMp4File(rawMp4, cleanMp4)
+                                        val okSan = Mp4Sanitizer.sanitizeMp4File(
+                                            rawMp4,
+                                            cleanMp4,
+                                            moveMoovToFront = ZverPrefs.isMp4FaststartEnabled(context)
+                                        )
                                         val finalFile = if (okSan && cleanMp4.exists()) cleanMp4 else rawMp4
                                         if (saveCopyToVault) {
                                             try {
