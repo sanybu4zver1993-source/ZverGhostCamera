@@ -459,7 +459,7 @@
 - **Release R8 сборка (`gradle :app:minifyReleaseWithR8 --offline --console=plain`):** `BUILD VERIFIED` (`BUILD SUCCESSFUL` — компиляция Release Kotlin/Java, shrinking ресурсов и полная минимизация R8 по `proguard-rules.pro` прошли без ошибок).
 - **Локальные тесты (`gradle :app:testDebugUnitTest --offline --console=plain`):** `TEST VERIFIED` — **`CLASSES=31 TESTS=157 FAIL=0 ERR=0 SKIP=0`** (все 31 тестовых класса и все 157 тестов зелёные, включая `PartMPqBackupAndReleaseTest` **6/6 PASS** и `PartLSecurityQuarantineAndStealthTest` **7/7 PASS**).
 - **Chromebook CLI (`python3 tools/zvb2_chromebook.py self-test`):** `TEST VERIFIED` (`SELF-TEST OK: RFC7748 X25519 + ML-KEM-768 + X-Wing + ZVB2 passed!`).
-- **На физическом устройстве Redmi 13C (`23108RN04Y`, Android 15) и Dell Chromebook 3180:** живой обмен `.zvb2` между телефоном и Linux Crostini, копирование длинных ключей через буфер и установка подписанного Release APK — `UNVERIFIED` до проверки на железе.
+- **На физическом устройстве Redmi 13C (`23108RN04Y`, Android 15) и Dell Chromebook 3189:** живой обмен `.zvb2` между телефоном и Linux Crostini, копирование длинных ключей через буфер и установка подписанного Release APK — `UNVERIFIED` до проверки на железе.
 
 
 

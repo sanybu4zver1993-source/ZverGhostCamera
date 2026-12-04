@@ -13,7 +13,7 @@ import java.util.Arrays
  *  - NIST FIPS 203 ML-KEM-768 (k=3, n=256, q=3329, implicit rejection)
  *  - IETF draft-connolly-cfrg-xwing-kem (X-Wing = ML-KEM-768 + X25519 hybrid KEM)
  *
- * Compatible byte-for-byte with `tools/zvb2_chromebook.py` on Dell Chromebook 3180 (Crostini).
+ * Compatible byte-for-byte with `tools/zvb2_chromebook.py` on Dell Chromebook 3189 (Crostini).
  */
 object PostQuantumXWing {
 

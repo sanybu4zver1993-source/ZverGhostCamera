@@ -8,7 +8,7 @@ Zero-dependency pure-Python 3.8+ implementation of:
   - ZVB2 post-quantum hybrid backup container (AES-256-GCM + PBKDF2-HMAC-SHA256)
   - Read-compatible with ZVB1 password-encrypted backups as well.
 
-Usage examples on Dell Chromebook 3180 (Crostini Debian):
+Usage examples on Dell Chromebook 3189 (Crostini Debian):
   python3 tools/zvb2_chromebook.py self-test
   python3 tools/zvb2_chromebook.py keygen -o chromebook_xwing.json
   python3 tools/zvb2_chromebook.py inspect vault.zvb
