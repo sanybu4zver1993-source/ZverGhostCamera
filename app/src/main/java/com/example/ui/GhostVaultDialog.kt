@@ -51,6 +51,7 @@ import com.example.camera.Mp4Sanitizer
 import com.example.crypto.EncryptedMediaDataSource
 import com.example.crypto.GhostCryptoVault
 import com.example.crypto.MonoVaultEngine
+import com.example.crypto.PostQuantumXWing
 import com.example.crypto.StorageBudget
 import com.example.crypto.VaultIndexEngine
 import com.example.crypto.VaultMigrator
@@ -58,6 +59,7 @@ import com.example.crypto.VaultCleanExporter
 import com.example.crypto.BaitGalleryGenerator
 import com.example.crypto.ZverBackupEngine
 import com.example.sandbox.MediaQuarantineCoordinator
+import com.example.security.SecureClipboard
 import com.example.security.ZverPrefs
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -163,6 +165,9 @@ fun GhostVaultDialog(
     var showMetaTtlDialog by remember { mutableStateOf(false) }
     var zvbPasswordPromptMode by remember { mutableStateOf<String?>(null) } // "EXPORT" | "IMPORT" | null
     var pendingZvbPassword by remember { mutableStateOf(charArrayOf()) }
+    var pendingZvbUseV2 by remember { mutableStateOf(ZverPrefs.isZvb2Enabled(context)) }
+    var pendingZvbRecipientPk by remember { mutableStateOf<ByteArray?>(null) }
+    var pendingZvbSecretSeed by remember { mutableStateOf<ByteArray?>(null) }
     var isZvbBusy by remember { mutableStateOf(false) }
     var auditDialogReport by remember { mutableStateOf<ExifStripper.AuditReport?>(null) }
     var proofVerifyResult by remember { mutableStateOf<GhostCryptoVault.ProofVerificationResult?>(null) }
@@ -302,12 +307,22 @@ fun GhostVaultDialog(
         val pwd = pendingZvbPassword.clone()
         pendingZvbPassword.fill('\u0000')
         pendingZvbPassword = charArrayOf()
-        if (uri == null || pwd.isEmpty()) {
+        val useV2 = pendingZvbUseV2
+        val recipientPk = pendingZvbRecipientPk?.copyOf()
+        pendingZvbRecipientPk?.let { Arrays.fill(it, 0.toByte()) }
+        pendingZvbRecipientPk = null
+
+        if (uri == null || (pwd.isEmpty() && (!useV2 || recipientPk == null))) {
             pwd.fill('\u0000')
+            recipientPk?.let { Arrays.fill(it, 0.toByte()) }
             return@rememberLauncherForActivityResult
         }
         isZvbBusy = true
-        statusMessage = "⏳ ЭКСПОРТ .ZVB АРХИВА..."
+        statusMessage = if (recipientPk != null) {
+            "⏳ ЭКСПОРТ .ZVB2 (X-Wing PQ + AES-GCM)..."
+        } else {
+            "⏳ ЭКСПОРТ .ZVB АРХИВА..."
+        }
         scope.launch {
             try {
                 val res = withContext(Dispatchers.IO) {
@@ -315,16 +330,20 @@ fun GhostVaultDialog(
                         ZverBackupEngine.exportProfileBackup(
                             context = context,
                             profile = GhostCryptoVault.activeProfile,
-                            masterPassword = pwd,
-                            outStream = os
+                            masterPassword = pwd.takeIf { it.isNotEmpty() },
+                            outStream = os,
+                            useZvb2 = useV2,
+                            recipientXWingPk = recipientPk
                         )
                     } ?: throw IllegalStateException("Не удалось открыть файл для записи")
                 }
-                statusMessage = "✅ ЭКСПОРТ .ZVB: ${res.fileCount} ФАЙЛ(ОВ) (${res.archiveBytes / 1024} КБ)"
+                val pqTag = if (res.postQuantum) " [X-Wing fp=${res.recipientFpHex.orEmpty()}]" else ""
+                statusMessage = "✅ ЭКСПОРТ ${res.format}$pqTag: ${res.fileCount} ФАЙЛ(ОВ) (${res.archiveBytes / 1024} КБ)"
             } catch (e: Exception) {
                 pwd.fill('\u0000')
                 statusMessage = "ОШИБКА ЭКСПОРТА .ZVB: ${e.message}"
             } finally {
+                recipientPk?.let { Arrays.fill(it, 0.toByte()) }
                 isZvbBusy = false
             }
         }
@@ -336,12 +355,17 @@ fun GhostVaultDialog(
         val pwd = pendingZvbPassword.clone()
         pendingZvbPassword.fill('\u0000')
         pendingZvbPassword = charArrayOf()
-        if (uri == null || pwd.isEmpty()) {
+        val skSeed = pendingZvbSecretSeed?.copyOf()
+        pendingZvbSecretSeed?.let { Arrays.fill(it, 0.toByte()) }
+        pendingZvbSecretSeed = null
+
+        if (uri == null) {
             pwd.fill('\u0000')
+            skSeed?.let { Arrays.fill(it, 0.toByte()) }
             return@rememberLauncherForActivityResult
         }
         isZvbBusy = true
-        statusMessage = "⏳ ИМПОРТ .ZVB АРХИВА..."
+        statusMessage = "⏳ ИМПОРТ .ZVB / .ZVB2 АРХИВА..."
         scope.launch {
             try {
                 val res = withContext(Dispatchers.IO) {
@@ -349,18 +373,21 @@ fun GhostVaultDialog(
                         ZverBackupEngine.importProfileBackup(
                             context = context,
                             targetProfile = GhostCryptoVault.activeProfile,
-                            masterPassword = pwd,
-                            inStream = ins
+                            masterPassword = pwd.takeIf { it.isNotEmpty() },
+                            inStream = ins,
+                            xwingSecretSeed = skSeed
                         )
                     } ?: throw IllegalStateException("Не удалось прочитать файл .zvb")
                 }
+                val pqBadge = if (res.postQuantum) " [X-Wing PQ]" else ""
                 val skippedNote = if (res.skippedExpiredCount > 0) ", просрочено TTL: ${res.skippedExpiredCount}" else ""
-                statusMessage = "✅ ИМПОРТ .ZVB: ${res.importedFilesCount} ФАЙЛ(ОВ)$skippedNote"
+                statusMessage = "✅ ИМПОРТ ${res.format}$pqBadge: ${res.importedFilesCount} ФАЙЛ(ОВ)$skippedNote"
                 refreshFiles()
             } catch (e: Exception) {
                 pwd.fill('\u0000')
                 statusMessage = "ОШИБКА ИМПОРТА .ZVB: ${e.message}"
             } finally {
+                skSeed?.let { Arrays.fill(it, 0.toByte()) }
                 isZvbBusy = false
             }
         }
@@ -2857,54 +2884,216 @@ fun GhostVaultDialog(
             }
 
             zvbPasswordPromptMode?.let { mode ->
+                val isExport = mode == "EXPORT"
                 var pwdText by remember(mode) { mutableStateOf("") }
                 var pwdConfirm by remember(mode) { mutableStateOf("") }
-                val isExport = mode == "EXPORT"
-                val canProceed = pwdText.length >= 4 && (!isExport || pwdText == pwdConfirm)
-                AlertDialog(
-                    onDismissRequest = { zvbPasswordPromptMode = null },
-                    title = {
-                        Text(
-                            text = if (isExport) "ЭКСПОРТ ПОРТАТИВНОГО .ZVB" else "ИМПОРТ ПОРТАТИВНОГО .ZVB",
-                            color = if (isExport) CyberGreen else CyberCyan,
-                            fontFamily = FontFamily.Monospace,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 13.sp
+                var useZvb2Mode by remember(mode) { mutableStateOf(ZverPrefs.isZvb2Enabled(context)) }
+                var recipientPkInput by remember(mode) {
+                    mutableStateOf(ZverPrefs.getZvb2PeerPublicKey(context).orEmpty())
+                }
+                var secretKeyInput by remember(mode) { mutableStateOf("") }
+                var localKeyPair by remember(mode) { mutableStateOf<PostQuantumXWing.XWingKeyPair?>(null) }
+
+                LaunchedEffect(mode) {
+                    localKeyPair = withContext(Dispatchers.IO) {
+                        ZverBackupEngine.getOrCreateLocalXWingKeyPair(context)
+                    }
+                }
+
+                val parsedRecipientPk: ByteArray? = remember(recipientPkInput, useZvb2Mode, isExport) {
+                    if (!isExport || !useZvb2Mode || recipientPkInput.isBlank()) null
+                    else runCatching { PostQuantumXWing.decodePublicKey(recipientPkInput) }.getOrNull()
+                }
+                val recipientInvalid = isExport && useZvb2Mode && recipientPkInput.isNotBlank() && parsedRecipientPk == null
+
+                val parsedSecretSeed: ByteArray? = remember(secretKeyInput, isExport) {
+                    if (isExport || secretKeyInput.isBlank()) null
+                    else runCatching { PostQuantumXWing.decodeSecretSeed(secretKeyInput) }.getOrNull()
+                }
+                val secretInvalid = !isExport && secretKeyInput.isNotBlank() && parsedSecretSeed == null
+
+                val canProceed = if (isExport) {
+                    !recipientInvalid && (
+                        (pwdText.length >= 4 && pwdText == pwdConfirm) ||
+                            (useZvb2Mode && pwdText.isEmpty() && parsedRecipientPk != null)
                         )
-                    },
-                    text = {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                } else {
+                    !secretInvalid && (
+                        pwdText.length >= 4 ||
+                            (pwdText.isEmpty() && (parsedSecretSeed != null || localKeyPair != null))
+                        )
+                }
+
+                BackHandler { zvbPasswordPromptMode = null }
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(CyberBlack.copy(alpha = 0.82f))
+                        .clickable(
+                            interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                            indication = null
+                        ) { zvbPasswordPromptMode = null },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Surface(
+                        color = CyberSurface,
+                        shape = RoundedCornerShape(14.dp),
+                        border = androidx.compose.foundation.BorderStroke(
+                            1.dp,
+                            if (isExport) CyberGreen.copy(alpha = 0.55f) else CyberCyan.copy(alpha = 0.55f)
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .widthIn(max = 520.dp)
+                            .heightIn(max = 640.dp)
+                            .clickable(
+                                interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                                indication = null
+                            ) {}
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
                             Text(
-                                text = if (isExport) {
-                                    "Задай мастер-пароль для шифрования архива (PBKDF2 300k + AES-256-GCM). Подойдёт для переноса между debug/release и разными телефонами."
-                                } else {
-                                    "Введи мастер-пароль от файла .zvb. Файлы и теги будут перешифрованы под текущий сейф (${GhostCryptoVault.activeProfile.name})."
-                                },
-                                color = Color.White,
-                                fontSize = 11.sp
+                                text = if (isExport) "ЭКСПОРТ .ZVB / .ZVB2 PQ" else "ИМПОРТ .ZVB / .ZVB2 PQ",
+                                color = if (isExport) CyberGreen else CyberCyan,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp
                             )
-                            OutlinedTextField(
-                                value = pwdText,
-                                onValueChange = { pwdText = it },
-                                label = { Text("Мастер-пароль (мин. 4 символа)", fontSize = 10.sp) },
-                                visualTransformation = PasswordVisualTransformation(),
-                                singleLine = true,
-                                modifier = Modifier.fillMaxWidth().testTag("zvb_password_input"),
-                                colors = OutlinedTextFieldDefaults.colors(
-                                    focusedBorderColor = CyberGreen,
-                                    unfocusedBorderColor = CyberBorder,
-                                    focusedTextColor = Color.White,
-                                    unfocusedTextColor = Color.White
+
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f, fill = false)
+                                    .fillMaxWidth()
+                                    .verticalScroll(rememberScrollState()),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = if (isExport) {
+                                        "ZVB2 сочетает пост-квантовый X-Wing (ML-KEM-768 + X25519) и PBKDF2-SHA256 300k для переноса на Chromebook (zvb2_chromebook.py) или другой смартфон."
+                                    } else {
+                                        "Автоопределение ZVB1/ZVB2. При совпадении отпечатка ключ X-Wing этого телефона подставится сам; для ключей Chromebook вставь ZVER-XWING-SK1."
+                                    },
+                                    color = Color.White,
+                                    fontSize = 11.sp
                                 )
-                            )
-                            if (isExport) {
+
+                                // Local Device X-Wing Public Key Card
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .background(CyberBlack, RoundedCornerShape(8.dp))
+                                        .border(1.dp, CyberCyan.copy(alpha = 0.45f), RoundedCornerShape(8.dp))
+                                        .padding(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Text(
+                                        text = localKeyPair?.let {
+                                            "🔑 X-Wing телефона: fp=${it.fingerprintHex}"
+                                        } ?: "⏳ Генерация ключа X-Wing...",
+                                        color = CyberCyan,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 10.sp
+                                    )
+                                    OutlinedButton(
+                                        enabled = localKeyPair != null,
+                                        onClick = {
+                                            localKeyPair?.let { kp ->
+                                                val encoded = PostQuantumXWing.encodePublicKey(kp.publicKey)
+                                                SecureClipboard.copySensitive(context, "Zver X-Wing PK", encoded)
+                                                statusMessage = "📋 КЛЮЧ X-Wing (fp=${kp.fingerprintHex}) СКОПИРОВАН (45с)"
+                                            }
+                                        },
+                                        shape = RoundedCornerShape(6.dp),
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 48.dp)
+                                            .testTag("zvb_copy_local_pk_btn")
+                                    ) {
+                                        Text(
+                                            text = "📋 КОПИРОВАТЬ СВОЙ ZVER-XWING-PK1",
+                                            color = CyberCyan,
+                                            fontFamily = FontFamily.Monospace,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 9.5.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+
+                                if (isExport) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        OutlinedButton(
+                                            onClick = { useZvb2Mode = true },
+                                            shape = RoundedCornerShape(6.dp),
+                                            border = androidx.compose.foundation.BorderStroke(
+                                                1.dp,
+                                                if (useZvb2Mode) CyberGreen else CyberBorder
+                                            ),
+                                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .heightIn(min = 48.dp)
+                                                .testTag("zvb_mode_zvb2_chip")
+                                        ) {
+                                            Text(
+                                                text = "ZVB2 PQ",
+                                                color = if (useZvb2Mode) CyberGreen else CyberMuted,
+                                                fontFamily = FontFamily.Monospace,
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 10.sp,
+                                                maxLines = 1
+                                            )
+                                        }
+                                        OutlinedButton(
+                                            onClick = { useZvb2Mode = false },
+                                            shape = RoundedCornerShape(6.dp),
+                                            border = androidx.compose.foundation.BorderStroke(
+                                                1.dp,
+                                                if (!useZvb2Mode) CyberAmber else CyberBorder
+                                            ),
+                                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .heightIn(min = 48.dp)
+                                                .testTag("zvb_mode_zvb1_chip")
+                                        ) {
+                                            Text(
+                                                text = "ZVB1 КЛАССИКА",
+                                                color = if (!useZvb2Mode) CyberAmber else CyberMuted,
+                                                fontFamily = FontFamily.Monospace,
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 10.sp,
+                                                maxLines = 1
+                                            )
+                                        }
+                                    }
+                                }
+
                                 OutlinedTextField(
-                                    value = pwdConfirm,
-                                    onValueChange = { pwdConfirm = it },
-                                    label = { Text("Повтори мастер-пароль", fontSize = 10.sp) },
+                                    value = pwdText,
+                                    onValueChange = { pwdText = it },
+                                    label = {
+                                        Text(
+                                            text = if (isExport && useZvb2Mode && parsedRecipientPk != null) {
+                                                "Мастер-пароль (необязат. при X-Wing или >=4 симв.)"
+                                            } else {
+                                                "Мастер-пароль (мин. 4 символа)"
+                                            },
+                                            fontSize = 10.sp
+                                        )
+                                    },
                                     visualTransformation = PasswordVisualTransformation(),
                                     singleLine = true,
-                                    modifier = Modifier.fillMaxWidth(),
+                                    modifier = Modifier.fillMaxWidth().testTag("zvb_password_input"),
                                     colors = OutlinedTextFieldDefaults.colors(
                                         focusedBorderColor = CyberGreen,
                                         unfocusedBorderColor = CyberBorder,
@@ -2912,37 +3101,122 @@ fun GhostVaultDialog(
                                         unfocusedTextColor = Color.White
                                     )
                                 )
+
+                                if (isExport) {
+                                    OutlinedTextField(
+                                        value = pwdConfirm,
+                                        onValueChange = { pwdConfirm = it },
+                                        label = { Text("Повтори мастер-пароль", fontSize = 10.sp) },
+                                        visualTransformation = PasswordVisualTransformation(),
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth().testTag("zvb_password_confirm_input"),
+                                        colors = OutlinedTextFieldDefaults.colors(
+                                            focusedBorderColor = CyberGreen,
+                                            unfocusedBorderColor = CyberBorder,
+                                            focusedTextColor = Color.White,
+                                            unfocusedTextColor = Color.White
+                                        )
+                                    )
+                                    if (useZvb2Mode) {
+                                        OutlinedTextField(
+                                            value = recipientPkInput,
+                                            onValueChange = { recipientPkInput = it },
+                                            label = { Text("Публичный ключ Chromebook (ZVER-XWING-PK1:...)", fontSize = 9.5.sp) },
+                                            singleLine = true,
+                                            isError = recipientInvalid,
+                                            modifier = Modifier.fillMaxWidth().testTag("zvb_recipient_pk_input"),
+                                            colors = OutlinedTextFieldDefaults.colors(
+                                                focusedBorderColor = CyberCyan,
+                                                unfocusedBorderColor = CyberBorder,
+                                                focusedTextColor = Color.White,
+                                                unfocusedTextColor = Color.White
+                                            )
+                                        )
+                                        Text(
+                                            text = when {
+                                                recipientInvalid -> "⚠ Некорректный ZVER-XWING-PK1 (ожидается 1216 Б)"
+                                                parsedRecipientPk != null -> "✅ X-Wing получатель fp=${PostQuantumXWing.fingerprintPkHex(parsedRecipientPk)}"
+                                                else -> "ℹ Без ключа получателя будет создан ZVB2 с паролем (без PQ)"
+                                            },
+                                            color = if (recipientInvalid) CyberRed else if (parsedRecipientPk != null) CyberGreen else CyberMuted,
+                                            fontFamily = FontFamily.Monospace,
+                                            fontSize = 9.5.sp
+                                        )
+                                    }
+                                } else {
+                                    OutlinedTextField(
+                                        value = secretKeyInput,
+                                        onValueChange = { secretKeyInput = it },
+                                        label = { Text("Секретный ключ Chromebook (ZVER-XWING-SK1, опц.)", fontSize = 9.5.sp) },
+                                        visualTransformation = PasswordVisualTransformation(),
+                                        singleLine = true,
+                                        isError = secretInvalid,
+                                        modifier = Modifier.fillMaxWidth().testTag("zvb_secret_key_input"),
+                                        colors = OutlinedTextFieldDefaults.colors(
+                                            focusedBorderColor = CyberCyan,
+                                            unfocusedBorderColor = CyberBorder,
+                                            focusedTextColor = Color.White,
+                                            unfocusedTextColor = Color.White
+                                        )
+                                    )
+                                    if (secretInvalid) {
+                                        Text(
+                                            text = "⚠ Некорректный ZVER-XWING-SK1 (ожидается 32 Б seed)",
+                                            color = CyberRed,
+                                            fontFamily = FontFamily.Monospace,
+                                            fontSize = 9.5.sp
+                                        )
+                                    }
+                                }
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                TextButton(
+                                    onClick = { zvbPasswordPromptMode = null },
+                                    modifier = Modifier.heightIn(min = 48.dp)
+                                ) {
+                                    Text("ОТМЕНА", color = CyberMuted, fontFamily = FontFamily.Monospace)
+                                }
+                                Button(
+                                    enabled = canProceed,
+                                    onClick = {
+                                        pendingZvbPassword.fill('\u0000')
+                                        pendingZvbPassword = pwdText.toCharArray()
+                                        pendingZvbUseV2 = useZvb2Mode
+                                        pendingZvbRecipientPk?.let { Arrays.fill(it, 0.toByte()) }
+                                        pendingZvbRecipientPk = parsedRecipientPk?.copyOf()
+                                        pendingZvbSecretSeed?.let { Arrays.fill(it, 0.toByte()) }
+                                        pendingZvbSecretSeed = parsedSecretSeed?.copyOf()
+
+                                        if (isExport && useZvb2Mode) {
+                                            ZverPrefs.setZvb2PeerPublicKey(context, recipientPkInput.takeIf { parsedRecipientPk != null })
+                                        }
+
+                                        pwdText = ""
+                                        pwdConfirm = ""
+                                        secretKeyInput = ""
+                                        zvbPasswordPromptMode = null
+                                        if (isExport) {
+                                            val ts = SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date())
+                                            val ext = if (useZvb2Mode) "zvb2" else "zvb"
+                                            exportZvbLauncher.launch("zver_vault_${GhostCryptoVault.activeProfile.name.lowercase()}_$ts.$ext")
+                                        } else {
+                                            importZvbLauncher.launch(arrayOf("*/*"))
+                                        }
+                                    },
+                                    modifier = Modifier.heightIn(min = 48.dp).testTag("zvb_confirm_action_btn"),
+                                    colors = ButtonDefaults.buttonColors(containerColor = if (isExport) CyberGreen else CyberCyan)
+                                ) {
+                                    Text(if (isExport) "ВЫБРАТЬ ФАЙЛ" else "ОТКРЫТЬ .ZVB", color = Color.Black, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold)
+                                }
                             }
                         }
-                    },
-                    confirmButton = {
-                        Button(
-                            enabled = canProceed,
-                            onClick = {
-                                pendingZvbPassword.fill('\u0000')
-                                pendingZvbPassword = pwdText.toCharArray()
-                                pwdText = ""
-                                pwdConfirm = ""
-                                zvbPasswordPromptMode = null
-                                if (isExport) {
-                                    val ts = SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date())
-                                    exportZvbLauncher.launch("zver_vault_${GhostCryptoVault.activeProfile.name.lowercase()}_$ts.zvb")
-                                } else {
-                                    importZvbLauncher.launch(arrayOf("*/*"))
-                                }
-                            },
-                            colors = ButtonDefaults.buttonColors(containerColor = if (isExport) CyberGreen else CyberCyan)
-                        ) {
-                            Text(if (isExport) "ВЫБРАТЬ ФАЙЛ" else "ОТКРЫТЬ .ZVB", color = Color.Black, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold)
-                        }
-                    },
-                    dismissButton = {
-                        TextButton(onClick = { zvbPasswordPromptMode = null }) {
-                            Text("ОТМЕНА", color = CyberMuted, fontFamily = FontFamily.Monospace)
-                        }
-                    },
-                    containerColor = CyberSurface
-                )
+                    }
+                }
             }
         }
     }

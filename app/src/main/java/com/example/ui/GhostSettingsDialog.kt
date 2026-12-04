@@ -106,6 +106,7 @@ fun GhostSettingsDialog(
     val hygieneSurface = remember { OpsecSurfaceScanner.scanSurface(context) }
     var gcf3EnvelopeEnabled by remember { mutableStateOf(ZverPrefs.isGcf3EnvelopeEnabled(context)) }
     var mp4FaststartEnabled by remember { mutableStateOf(ZverPrefs.isMp4FaststartEnabled(context)) }
+    var zvb2PqEnabled by remember { mutableStateOf(ZverPrefs.isZvb2Enabled(context)) }
     var externalBridgeEnabled by remember {
         mutableStateOf(BridgeManager.isAnyBridgeAliasEnabled(context) || ZverPrefs.isExternalBridgeEnabled(context))
     }
@@ -483,6 +484,16 @@ fun GhostSettingsDialog(
                                 mp4FaststartEnabled = it
                                 ZverPrefs.setMp4FaststartEnabled(context, it)
                                 onStatusMessage(if (it) "MP4 FASTSTART: ВКЛ (moov В НАЧАЛЕ)" else "MP4 FASTSTART: ВЫКЛ")
+                            }
+                            SecurityToggleRow(
+                                title = "Пост-квантовый .ZVB2 (X-Wing)",
+                                subtitle = "Гибрид ML-KEM-768 + X25519 + PBKDF2-SHA256 для совместимости с Chromebook CLI (zvb2_chromebook.py)",
+                                checked = zvb2PqEnabled,
+                                testTag = "settings_zvb2_pq_toggle"
+                            ) {
+                                zvb2PqEnabled = it
+                                ZverPrefs.setZvb2Enabled(context, it)
+                                onStatusMessage(if (it) "БЭКАП ZVB2 (X-Wing PQ): ВКЛ" else "БЭКАП ZVB1 (КЛАССИКА): ВКЛ")
                             }
                             OutlinedButton(
                                 onClick = {

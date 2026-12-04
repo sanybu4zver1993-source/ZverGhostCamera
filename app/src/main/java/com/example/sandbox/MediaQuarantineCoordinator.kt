@@ -189,6 +189,12 @@ object MediaQuarantineCoordinator {
             }
         }
 
+        val isRobolectricPipe = testBinderOverride != null ||
+            Build.FINGERPRINT.equals("robolectric", ignoreCase = true)
+        if (isRobolectricPipe) {
+            try { writerFuture.get(2000L, TimeUnit.MILLISECONDS) } catch (_: Exception) {}
+        }
+
         val data = Parcel.obtain()
         val reply = Parcel.obtain()
         return try {

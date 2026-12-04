@@ -58,3 +58,12 @@
 -keepclassmembers class kotlinx.coroutines.** { volatile <fields>; }
 -keepattributes Signature,InnerClasses,EnclosingMethod,SourceFile,LineNumberTable
 
+# Isolated Sandbox Service (:sandbox_media) & ScreenStealthGuard (Часть Л)
+-keep class com.example.sandbox.** { *; }
+-keepclassmembers class com.example.security.ScreenStealthGuard { *; }
+
+# Post-Quantum X-Wing & ZVB2 Backup Engine (Часть М)
+-keep class com.example.crypto.PostQuantumXWing { *; }
+-keep class com.example.crypto.PostQuantumXWing$* { *; }
+-keep class com.example.crypto.ZverBackupEngine { *; }
+-keep class com.example.crypto.ZverBackupEngine$* { *; }

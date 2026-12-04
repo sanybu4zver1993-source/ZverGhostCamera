@@ -52,6 +52,8 @@ object ZverPrefs {
     private const val KEY_OPSEC_BASELINE_JSON = "opsec_baseline_json"
     private const val KEY_SCREEN_PANIC_MODE = "screen_panic_mode"
     private const val KEY_LAST_SCREEN_PANIC_SUMMARY = "last_screen_panic_summary"
+    private const val KEY_ZVB2_PQ_ENABLED = "zvb2_pq_enabled"
+    private const val KEY_ZVB2_PEER_XWING_PK = "zvb2_peer_xwing_pk"
 
     enum class VolumeKeyAction(val labelRu: String) {
         SHUTTER_OR_VIDEO("Кадр / Видео"),
@@ -489,4 +491,30 @@ object ZverPrefs {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .getString(KEY_LAST_SCREEN_PANIC_SUMMARY, null)
             ?.takeIf { it.isNotBlank() }
+
+    fun isZvb2Enabled(context: Context): Boolean =
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_ZVB2_PQ_ENABLED, true)
+
+    fun setZvb2Enabled(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit().putBoolean(KEY_ZVB2_PQ_ENABLED, enabled).apply()
+    }
+
+    fun getZvb2PeerPublicKey(context: Context): String? =
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_ZVB2_PEER_XWING_PK, null)
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+
+    fun setZvb2PeerPublicKey(context: Context, encodedPk: String?) {
+        val editor = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+        val clean = encodedPk?.trim().orEmpty()
+        if (clean.isEmpty()) {
+            editor.remove(KEY_ZVB2_PEER_XWING_PK)
+        } else {
+            editor.putString(KEY_ZVB2_PEER_XWING_PK, clean)
+        }
+        editor.apply()
+    }
 }

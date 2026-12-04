@@ -415,4 +415,51 @@
 - **Локальные тесты:** `gradle :app:testDebugUnitTest --offline --console=plain` -> **BUILD SUCCESSFUL in 2m 42s**, **144/144 PASS** (`0 failures, 0 errors, 0 skipped` по **29** тестовым классам, включая `PartKVaultUpgradeAndStorageTest`: **7/7 PASS** — проверка 128Б заголовка `GCF3`, DEK wrapping, `HMAC keyId`, anti-splice/tail-truncation, `EncryptedMediaDataSource` по `GCF3`, `VaultMigrator` 1-к-1 с сохранением SHA-256 и `VaultIndexEngine` + остановка при ENOSPC, `StorageBudget` ENOSPC-блокировки, `MonoVaultEngine` `COMPACT_128MB` read/write roundtrip, `Mp4Sanitizer` Faststart со сдвигом `stco`/`co64`, Robolectric Compose UI-тесты `GhostSettingsDialog` и `GhostVaultDialog` на `360dp` с `48.dp` тач-таргетами).
 - **На физическом устройстве Redmi 13C (`23108RN04Y`, Android 15):** живая работа `StatFs`/`fstat` sparse-файлов на eMMC 5.1, скорость миграции крупных видео и воспроизведение MP4 Faststart через Media3 — `UNVERIFIED` до проверки на устройстве.
 
+---
+
+## 2026-11-30 — Часть Л (EOL-Щит, OPSEC Baseline Drift, WebView/Shizuku Гигиена, 2-слойный Карантин `:sandbox_media` и ScreenStealthGuard)
+
+### 1. Реализованные изменения
+- **EOL-Щит + Аудит WebView / Shizuku + OPSEC Baseline Drift (`OpsecSurfaceScanner.kt`, `ZverPrefs.kt`, `SelfTestEngine.kt`, `SelfTestDialog.kt`, `GhostSettingsDialog.kt`):**
+  - Добавлена оценка актуальности патча безопасности Android / EOL (`evaluateEolShield`: пороги `180` дней WARN и `365` дней EOL FAIL, проверка старого SDK и `test-keys`), аудит установленного WebView (`System WebView` / Chrome >90 дней) и контроль связки Shizuku + включённый ADB.
+  - Реализована фиксация безопасного эталона OPSEC (`saveOpsecBaseline`, `ZverPrefs.getOpsecBaselineJson` / `setOpsecBaselineJson`) и детектор дрейфа параметров (появление ADB/USB/Accessibility/внешнего дисплея, отключение VPN/Private DNS), кнопка `📌 ЭТАЛОН OPSEC` в `SelfTestDialog` и бейдж гигиены `settings_hygiene_badge` в `GhostSettingsDialog`.
+- **2-слойный Изолированный Карантин медиа (`MediaQuarantineContract.kt`, `MediaQuarantineService.kt`, `MediaQuarantineCoordinator.kt`, `AndroidManifest.xml`, `GhostVaultDialog.kt`):**
+  - В `AndroidManifest.xml` объявлен сервис `.sandbox.MediaQuarantineService` с `android:process=":sandbox_media"`, `android:isolatedProcess="true"` и `android:exported="false"`.
+  - **Слой 1 (`:sandbox_media`):** принимает недоверенные байты через `ParcelFileDescriptor` pipe, валидирует JPEG / PNG / WebP / MP4 (до 48 МБ), вырезает EXIF/XMP/COM/udta/meta-чанки, при необходимости применяет MP4 Faststart и возвращает SHA-256 и чистый поток.
+  - **Слой 2 (основной процесс):** проверяет совпадение SHA-256 чистого потока, габариты кадра и лимит пикселей, проверяет `StorageBudget`, а затем шифрует результат напрямую в активный профиль `GhostCryptoVault`; добавлен импорт в карантин `vault_quarantine_import_btn` (`PickVisualMedia`, zero-permission) в `GhostVaultDialog` и самопроверка в `SelfTestEngine` + `SelfTestDialog`.
+- **Реактивный стелс-щит захвата экрана (`ScreenStealthGuard.kt`, `MainActivity.kt`, `ExternalBridgeActivity.kt`, `GhostSettingsDialog.kt`):**
+  - Подключены `Activity.ScreenCaptureCallback` (Android 14+ / API 34+) и `WindowManager.addScreenRecordingCallback` (Android 15 / API 35+) с политиками `ScreenPanicMode` (`STEALTH_LOCK_VAULT`, `LOCK_ONLY`, `DECOY_AND_VAULT_LOCK`), очисткой буфера обмена `SecureClipboard.clearIfOwnedByZver`, затиранием RAM-кадров, автоблокировкой Сейфа и опцией выбора в `GhostSettingsDialog`.
+  - **Стабилизация UI-тестов (`PartGPolishAndLogFixesTest.kt`, `SelfTestDialog.kt`):** расширен таймаут `waitUntil` до `25_000L` и добавлен `try/catch/finally` сброса `isRunning` в `SelfTestDialog.runCheck()`.
+
+### 2. Верификация Части Л
+- **Локальные тесты:** `gradle :app:testDebugUnitTest --offline --console=plain` -> **BUILD SUCCESSFUL**, **151/151 PASS** (`0 failures, 0 errors, 0 skipped` по **30** тестовым классам, включая `PartLSecurityQuarantineAndStealthTest`: **7/7 PASS** и `PartGPolishAndLogFixesTest`: **7/7 PASS**).
+- **На физическом устройстве Redmi 13C (`23108RN04Y`, Android 15):** живая работа `android:isolatedProcess="true"` `:sandbox_media` в HyperOS 2.0 и системных коллбэков скриншота/записи экрана API 35 — `UNVERIFIED` до запуска на телефоне.
+
+---
+
+## 2026-12-04 — Часть М (Пост-квантовые бэкапы .ZVB2 X-Wing, Chromebook CLI, UI без вложенных окон, стабилизация IPC и R8 Release)
+
+### 1. Реализованные изменения
+- **Пост-квантовая криптография X-Wing (`PostQuantumXWing.kt`):**
+  - Исправлены 64-битные константы раундов `KECCAK_RC` (NIST FIPS 202 SHA3-256 / SHA3-512 / SHAKE128 / SHAKE256) — верифицировано по официальным эталонным KAT-векторам NIST FIPS 202, RFC 7748 Sec 6.1 (X25519) и ML-KEM-768 (включая неявный отказ / implicit rejection).
+- **Гибридные архивы `.zvb2` + обратная совместимость `.zvb1` (`ZverBackupEngine.kt`, `ZverPrefs.kt`, `tools/zvb2_chromebook.py`):**
+  - Реализован формат `"ZVB2"` с флагами `FLAG_PASSWORD (0x01)` и `FLAG_XWING_PQ (0x02)` (поддержка гибрида PQ+пароль, PQ-only и password-only), привязкой полного бинарного заголовка в `AES-256-GCM` AAD, инспекцией заголовка `inspectArchiveHeader` и атомарным локальным ключом устройства в `noBackupFilesDir/zver_xwing_identity_v1.seed` (`getOrCreateLocalXWingKeyPair`, `rotateLocalXWingKeyPair`).
+  - Полностью сохранено чтение/запись классических бэкапов `"ZVB1"`; в `ZverPrefs.kt` добавлены настройки `isZvb2Enabled` (по умолчанию `true`) и `getZvb2PeerPublicKey` / `setZvb2PeerPublicKey`.
+  - Подтверждена двусторонняя совместимость с беззависимостной Python-утилитой для Crostini Chromebook `tools/zvb2_chromebook.py` (`keygen`, `pack`, `unpack`, `inspect`, `self-test`).
+- **UI Сейфа, Настроек и Самотест (`GhostVaultDialog.kt`, `GhostSettingsDialog.kt`, `SelfTestEngine.kt`):**
+  - В `GhostVaultDialog.kt` модальное окно экспорта/импорта `.ZVB / .ZVB2 PQ` переведено со вложенного `AlertDialog` на встроенный внутри корневого `Box` модальный `Surface`-оверлей с `BackHandler`, чтобы делиться единым окном `FLAG_SECURE` на HyperOS 2.0 и стабильно работать без оконных конфликтов; добавлены карточка своего ключа `ZVER-XWING-PK1` с кнопкой копирования (`zvb_copy_local_pk_btn`, `>= 48.dp`), чипы `ZVB2 PQ` / `ZVB1 КЛАССИКА`, ввод ключа получателя Chromebook (`zvb_recipient_pk_input`) и секретного ключа на импорте (`zvb_secret_key_input`).
+  - В `GhostSettingsDialog.kt` добавлен тумблер `settings_zvb2_pq_toggle`; в `SelfTestEngine.kt` добавлена проверка #14 (`pq_zvb2_xwing`) с живой крипто-пробой X-Wing.
+- **Харденинг R8 и стабилизация `:sandbox_media` (`app/proguard-rules.pro`, `MediaQuarantineCoordinator.kt`, `MediaQuarantineService.kt`):**
+  - В `app/proguard-rules.pro` добавлены правила сохранения `com.example.sandbox.**`, `ScreenStealthGuard`, `PostQuantumXWing`, `ZverBackupEngine`.
+  - Устранена межпоточная гонка в файлово-эмулируемых `ParcelFileDescriptor.createPipe()` внутри Robolectric (при сохранении асинхронного потокового pipe на реальном ядре Linux/Android 15 для больших файлов >4 КБ).
+- **Тесты (`PartMPqBackupAndReleaseTest.kt`):** добавлено 6 тестов на KAT FIPS 202/RFC 7748/X-Wing, `.zvb2`/`.zvb1` round-trip и защиту от подмены, живую двустороннюю проверку `Kotlin ↔ python3 tools/zvb2_chromebook.py`, `SelfTestEngine` #14 и `w360dp-h740dp` Compose UI (`GhostSettingsDialog` + `GhostVaultDialog` с `48.dp`).
+
+### 2. Верификация Части М (финальный срез Этапов А–М)
+- **Debug сборка (`compile_applet`):** `BUILD VERIFIED` (`Build succeeded - the applet is compiled`).
+- **Release R8 сборка (`gradle :app:minifyReleaseWithR8 --offline --console=plain`):** `BUILD VERIFIED` (`BUILD SUCCESSFUL` — компиляция Release Kotlin/Java, shrinking ресурсов и полная минимизация R8 по `proguard-rules.pro` прошли без ошибок).
+- **Локальные тесты (`gradle :app:testDebugUnitTest --offline --console=plain`):** `TEST VERIFIED` — **`CLASSES=31 TESTS=157 FAIL=0 ERR=0 SKIP=0`** (все 31 тестовых класса и все 157 тестов зелёные, включая `PartMPqBackupAndReleaseTest` **6/6 PASS** и `PartLSecurityQuarantineAndStealthTest` **7/7 PASS**).
+- **Chromebook CLI (`python3 tools/zvb2_chromebook.py self-test`):** `TEST VERIFIED` (`SELF-TEST OK: RFC7748 X25519 + ML-KEM-768 + X-Wing + ZVB2 passed!`).
+- **На физическом устройстве Redmi 13C (`23108RN04Y`, Android 15) и Dell Chromebook 3180:** живой обмен `.zvb2` между телефоном и Linux Crostini, копирование длинных ключей через буфер и установка подписанного Release APK — `UNVERIFIED` до проверки на железе.
+
+
 

@@ -345,6 +345,34 @@ object SelfTestEngine {
             detail = "Режим стелс-экрана: ${stealthStatus.mode.shortRu} | ${stealthStatus.lastActionSummary}"
         )
 
+        // 14. Post-Quantum ZVB2 Backup Engine (X-Wing: ML-KEM-768 + X25519) (Часть М)
+        val zvb2Enabled = ZverPrefs.isZvb2Enabled(context)
+        val peerPkSaved = !ZverPrefs.getZvb2PeerPublicKey(context).isNullOrBlank()
+        val pqProbeResult = try {
+            val probeSeed = com.example.crypto.PostQuantumXWing.sha3_256(
+                "zver-selftest-xwing-probe".toByteArray(Charsets.US_ASCII)
+            )
+            val kp = com.example.crypto.PostQuantumXWing.generateKeyPair(probeSeed)
+            val enc = com.example.crypto.PostQuantumXWing.encapsulate(kp.publicKey)
+            val dec = com.example.crypto.PostQuantumXWing.decapsulate(enc.ciphertext, kp.secretSeed)
+            val ok = java.security.MessageDigest.isEqual(enc.sharedSecret, dec)
+            val localId = com.example.crypto.ZverBackupEngine.loadLocalXWingKeyPairIfExists(context)
+            Triple(ok, kp.fingerprintHex, localId?.fingerprintHex)
+        } catch (_: Throwable) {
+            Triple(false, "ERR", null)
+        }
+        items += SelfTestItem(
+            id = "pq_zvb2_xwing",
+            title = "Пост-квантовый бэкап ZVB2 (X-Wing)",
+            status = if (pqProbeResult.first) CheckStatus.PASS else CheckStatus.FAIL,
+            summary = if (pqProbeResult.first) {
+                "ML-KEM-768 + X25519 OK | Режим: ${if (zvb2Enabled) "ZVB2 PQ" else "ZVB1"}"
+            } else {
+                "СБОЙ X-Wing KEM самопроверки"
+            },
+            detail = "ПК Хромбука: ${if (peerPkSaved) "задан" else "не задан"} | Свой X-Wing fp: ${pqProbeResult.third ?: "не создан"}"
+        )
+
         val passCount = items.count { it.status == CheckStatus.PASS }
         val warnCount = items.count { it.status == CheckStatus.WARN }
         val failCount = items.count { it.status == CheckStatus.FAIL }
