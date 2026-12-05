@@ -117,8 +117,7 @@ class MainActivity : ComponentActivity() {
     private var forceVaultSecureOverride: Boolean = false
 
     private fun triggerStealthBlackoutFromGuard() {
-        val camo = CamouflageManager.getCurrentCamouflage(this)
-        if (camo == CamouflageManager.CamouflageMode.CALCULATOR) {
+        if (CamouflageManager.shouldShowCalculatorGate(this)) {
             onLockGateTrigger?.invoke()
         } else {
             onBlackoutToggleTrigger?.invoke()
@@ -252,7 +251,7 @@ class MainActivity : ComponentActivity() {
                 ByokManager.clearSessionMemory()
                 SentinelEngine.clearSession()
                 com.example.security.SecureClipboard.clearIfOwned(this)
-                if (CamouflageManager.getCurrentCamouflage(this) == CamouflageManager.CamouflageMode.CALCULATOR) {
+                if (CamouflageManager.shouldShowCalculatorGate(this)) {
                     onLockGateTrigger?.invoke()
                 }
             }
@@ -379,22 +378,21 @@ class MainActivity : ComponentActivity() {
         } catch (_: Throwable) {}
 
         setContent {
-            val activeCamo = remember {
+            val gateRequiredAtLaunch = remember {
                 try {
-                    CamouflageManager.getCurrentCamouflage(this)
+                    CamouflageManager.shouldShowCalculatorGate(this)
                 } catch (_: Throwable) {
-                    CamouflageManager.CamouflageMode.ZVER
+                    false
                 }
             }
             var isGateUnlocked by remember {
-                mutableStateOf(activeCamo != CamouflageManager.CamouflageMode.CALCULATOR)
+                mutableStateOf(!gateRequiredAtLaunch)
             }
             val recordingBlocked by remember { isScreenBeingRecorded }
 
             DisposableEffect(Unit) {
                 onLockGateTrigger = {
-                    val currentMode = CamouflageManager.getCurrentCamouflage(this@MainActivity)
-                    if (currentMode == CamouflageManager.CamouflageMode.CALCULATOR) {
+                    if (CamouflageManager.shouldShowCalculatorGate(this@MainActivity)) {
                         isGateUnlocked = false
                     } else {
                         onBlackoutToggleTrigger?.invoke()
@@ -410,25 +408,13 @@ class MainActivity : ComponentActivity() {
                 ) {
                     Box(modifier = Modifier.fillMaxSize()) {
                         if (!isGateUnlocked) {
-                            when (CamouflageManager.getCurrentCamouflage(this@MainActivity)) {
-                                CamouflageManager.CamouflageMode.CALCULATOR -> {
-                                    DecoyCalculatorScreen(
-                                        onUnlocked = { isGateUnlocked = true }
-                                    )
-                                }
-                                else -> {
-                                    CameraPermissionGate(
-                                        onQuickExitToCamouflage = {
-                                            isGateUnlocked = false
-                                        }
-                                    )
-                                }
-                            }
+                            DecoyCalculatorScreen(
+                                onUnlocked = { isGateUnlocked = true }
+                            )
                         } else {
                             CameraPermissionGate(
                                 onQuickExitToCamouflage = {
-                                    val mode = CamouflageManager.getCurrentCamouflage(this@MainActivity)
-                                    if (mode == CamouflageManager.CamouflageMode.CALCULATOR) {
+                                    if (CamouflageManager.shouldShowCalculatorGate(this@MainActivity)) {
                                         isGateUnlocked = false
                                     }
                                 }

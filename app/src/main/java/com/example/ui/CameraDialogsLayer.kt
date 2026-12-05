@@ -59,6 +59,7 @@ internal fun CameraDialogsLayer(
     showPcbLabDialog: Boolean,
     showPanicConfirm: Boolean,
     showSelfTestDialog: Boolean,
+    showObscuraDialog: Boolean = false,
     eglRecordableOk: Boolean?,
     imageCapture: ImageCapture?,
     captureExecutor: ExecutorService,
@@ -81,7 +82,9 @@ internal fun CameraDialogsLayer(
     onPcbSavedToVault: (String) -> Unit,
     onDismissPcbLab: () -> Unit,
     onDismissPanic: () -> Unit,
-    onExecutePanicShred: () -> Unit
+    onExecutePanicShred: () -> Unit,
+    onDismissObscura: () -> Unit = {},
+    onObscuraSavedToVault: (String) -> Unit = {}
 ) {
     if (showVaultDialog) {
         GhostVaultDialog(
@@ -92,11 +95,14 @@ internal fun CameraDialogsLayer(
     }
 
     if (showCamouflageDialog) {
+        var alwaysCalcGate by remember {
+            mutableStateOf(com.example.security.ZverPrefs.isAlwaysCalculatorGateEnabled(context))
+        }
         AlertDialog(
             onDismissRequest = onDismissCamouflage,
             title = {
                 Text(
-                    "МАСКИРОВКА / КАМУФЛЯЖ",
+                    "МАСКИРОВКА ИКОНКИ",
                     color = CyberGreen,
                     fontFamily = FontFamily.Monospace,
                     fontWeight = FontWeight.Bold,
@@ -104,15 +110,16 @@ internal fun CameraDialogsLayer(
                 )
             },
             text = {
-                Column {
-                    Text("Выбери фальшивую личину для лаунчера телефона:", color = Color.White, fontSize = 12.sp)
-                    Spacer(modifier = Modifier.height(10.dp))
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        "Без root Android даёт выбирать только заранее встроенные иконки и названия. При любой маскировке (даже Погода, Заметки или Системные) на входе всегда открывается рабочий Калькулятор.",
+                        color = CyberMuted,
+                        fontSize = 11.sp,
+                        lineHeight = 15.sp
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
                     for (mode in CamouflageManager.CamouflageMode.values()) {
-                        val ruName = when (mode) {
-                            CamouflageManager.CamouflageMode.ZVER -> "Zver Camera (По умолчанию)"
-                            CamouflageManager.CamouflageMode.CALCULATOR -> "Калькулятор"
-                            CamouflageManager.CamouflageMode.SYSTEM_TOOLS -> "Системные утилиты"
-                        }
+                        val ruName = mode.labelRu
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -131,6 +138,40 @@ internal fun CameraDialogsLayer(
                                 Icon(Icons.Default.Check, contentDescription = "Активно", tint = CyberGreen, modifier = Modifier.size(16.dp))
                             }
                         }
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                val next = !alwaysCalcGate
+                                alwaysCalcGate = next
+                                com.example.security.ZverPrefs.setAlwaysCalculatorGateEnabled(context, next)
+                            }
+                            .padding(vertical = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                            Text(
+                                "Всегда открывать калькулятор",
+                                color = Color.White,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 11.sp
+                            )
+                            Text(
+                                "Вход по ПИН-коду даже с обычной иконкой Zver",
+                                color = CyberMuted,
+                                fontSize = 10.sp
+                            )
+                        }
+                        androidx.compose.material3.Switch(
+                            checked = alwaysCalcGate,
+                            onCheckedChange = { next ->
+                                alwaysCalcGate = next
+                                com.example.security.ZverPrefs.setAlwaysCalculatorGateEnabled(context, next)
+                            }
+                        )
                     }
                 }
             },
@@ -255,6 +296,15 @@ internal fun CameraDialogsLayer(
             },
             onSavedToVault = onPcbSavedToVault,
             onDismiss = onDismissPcbLab
+        )
+    }
+
+    if (showObscuraDialog) {
+        PrivacyEditorDialog(
+            sourceBitmap = null,
+            sourceVideoFile = null,
+            onDismiss = onDismissObscura,
+            onSavedToVault = onObscuraSavedToVault
         )
     }
 

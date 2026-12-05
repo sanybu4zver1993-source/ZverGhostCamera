@@ -11,15 +11,32 @@ import android.content.pm.PackageManager
  */
 object CamouflageManager {
 
-    enum class CamouflageMode(val aliasSuffix: String, val displayName: String) {
-        ZVER("MainActivityDefault", "Zver Camera"),
-        CALCULATOR("MainActivityCalculator", "Calculator"),
-        SYSTEM_TOOLS("MainActivitySystem", "System Tools");
+    enum class CamouflageMode(
+        val aliasSuffix: String,
+        val displayName: String,
+        val labelRu: String = displayName
+    ) {
+        ZVER("MainActivityDefault", "Zver Camera", "Zver Camera (Обычная)"),
+        CALCULATOR("MainActivityCalculator", "Calculator", "Калькулятор"),
+        SYSTEM_TOOLS("MainActivitySystem", "System Tools", "Системные утилиты"),
+        WEATHER("MainActivityWeather", "Погода", "Прогноз погоды"),
+        NOTES("MainActivityNotes", "Заметки", "Заметки");
 
         fun getComponentName(context: Context): ComponentName {
             val aliasPkg = com.example.MainActivity::class.java.`package`?.name ?: "com.example"
             return ComponentName(context.packageName, "$aliasPkg.$aliasSuffix")
         }
+    }
+
+    /**
+     * Returns true when app launch, panic lock, and background auto-lock must open
+     * the working Calculator decoy first:
+     * - Always true for ANY disguised launcher icon (Calculator, System Tools, Weather, Notes).
+     * - Also true in ZVER icon mode if user enabled "Всегда открывать калькулятор".
+     */
+    fun shouldShowCalculatorGate(context: Context): Boolean {
+        return getCurrentCamouflage(context) != CamouflageMode.ZVER ||
+            ZverPrefs.isAlwaysCalculatorGateEnabled(context)
     }
 
     fun getCurrentCamouflage(context: Context): CamouflageMode {

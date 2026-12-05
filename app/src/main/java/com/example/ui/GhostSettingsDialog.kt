@@ -120,6 +120,7 @@ fun GhostSettingsDialog(
     var timeLapseIntervalMs by remember { mutableStateOf(ZverPrefs.getTimeLapseIntervalMs(context)) }
     var lastCrashBreadcrumb by remember { mutableStateOf(ZverPrefs.getLastCrashBreadcrumb(context)) }
     var currentCamo by remember { mutableStateOf(CamouflageManager.getCurrentCamouflage(context)) }
+    var alwaysCalcGate by remember { mutableStateOf(ZverPrefs.isAlwaysCalculatorGateEnabled(context)) }
     var volumeAction by remember { mutableStateOf(ZverPrefs.getVolumeKeyAction(context)) }
     val transportConfig by ByokManager.transportConfigFlow.collectAsState()
     val strongBoxCapable = remember { ByokManager.isStrongBoxSupported(context) }
@@ -212,7 +213,7 @@ fun GhostSettingsDialog(
                         SettingsTab.SECURITY_CODECS -> {
                             Text("1. ФОРМАТ И СЖАТИЕ КАДРА", color = CyberGreen, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 12.sp)
                             Text(
-                                "WebP и перекодирование заменяют таблицы DQT/MakerNotes камеры (0 Б сторонних метаданных). Режим «ДОКУМЕНТ Ч/Б» сжимает лист А4 в ~25-45 КБ.",
+                                "Камера полностью пересобирает картинку без скрытых меток (GPS, модель телефона, дата — 0 байт следов). Режим «ДОКУМЕНТ Ч/Б» сжимает лист А4 в ~25-45 КБ.",
                                 color = CyberMuted,
                                 fontSize = 10.sp,
                                 modifier = Modifier.padding(vertical = 4.dp)
@@ -282,23 +283,23 @@ fun GhostSettingsDialog(
                                 }
                             }
                             Spacer(modifier = Modifier.height(6.dp))
-                            SecurityToggleRow("Умный зум 2x–10x (Zoom IQ)", "Авто-чёткость и микроконтраст при цифровом зуме ≥1.8x", zoomIqEnabled) {
+                            SecurityToggleRow("Чёткий зум 2x–10x", "Убирает мыло и добавляет резкость при сильном приближении", zoomIqEnabled) {
                                 zoomIqEnabled = it; ZverPrefs.setZoomIqEnabled(context, it)
                             }
-                            SecurityToggleRow("Умное сжатие WebP/JPEG", "Адаптивное качество (±8%) по плотности деталей и текста кадра", smartCompression) {
+                            SecurityToggleRow("Умное сжатие фото", "Само подбирает сжатие под мелкий текст и детали без лишнего веса", smartCompression) {
                                 smartCompression = it
                                 ZverPrefs.setSmartCompressionEnabled(context, it)
                                 onStatusMessage(if (it) "УМНОЕ СЖАТИЕ: ВКЛ" else "УМНОЕ СЖАТИЕ: ФИКС. ПРЕСЕТ")
                             }
                             SecurityToggleRow(
-                                title = "Стабилизация Gyro-EIS (Визор)",
-                                subtitle = "Гироскопическая стабилизация кадра визора через GPU MVP-матрицу (1.10x кроп)",
+                                title = "Стабилизация визора (против тряски)",
+                                subtitle = "Выравнивает картинку по датчикам движения, чтобы не дёргалась в руках",
                                 checked = gyroEisEnabled,
                                 testTag = "settings_eis_switch"
                             ) {
                                 gyroEisEnabled = it
                                 ZverPrefs.setGyroEisEnabled(context, it)
-                                onStatusMessage(if (it) "СТАБИЛИЗАЦИЯ GYRO-EIS: ВКЛ" else "СТАБИЛИЗАЦИЯ GYRO-EIS: ВЫКЛ")
+                                onStatusMessage(if (it) "СТАБИЛИЗАЦИЯ ВИЗОРА: ВКЛ" else "СТАБИЛИЗАЦИЯ ВИЗОРА: ВЫКЛ")
                             }
                             Text("Интервал Таймлапса (интервалометр):", color = CyberMuted, fontSize = 10.sp)
                             Row(
@@ -358,32 +359,32 @@ fun GhostSettingsDialog(
                             Text("2. ТАКТИЧЕСКАЯ БЕЗОПАСНОСТЬ", color = CyberGreen, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 12.sp)
                             Spacer(modifier = Modifier.height(4.dp))
 
-                            SecurityToggleRow("Anti-PRNU каскад", "Асимметричный срез + 8x8 Skia-деформация сетки + CSPRNG микродизер", antiPrnu) {
+                            SecurityToggleRow("Затирать след матрицы камеры", "Ломает микро-отпечаток сенсора, чтобы по фото нельзя было вычислить твой телефон", antiPrnu) {
                                 antiPrnu = it; ZverPrefs.setAntiPrnuEnabled(context, it)
                             }
-                            SecurityToggleRow("Контур только в ОЗУ (RAM-Only)", "0 байт на диск — кадры живут только в ОЗУ", ramOnly) {
+                            SecurityToggleRow("Режим только в памяти (без записи на диск)", "Кадры живут только в оперативке — при закрытии всё исчезает бесследно", ramOnly) {
                                 ramOnly = it; ZverPrefs.setRamOnlyMode(context, it)
                             }
-                            SecurityToggleRow("Видео без микрофона (тихо)", "Запись видео без аудиодорожки и доступа к микрофону", muteVideoAudio) {
+                            SecurityToggleRow("Видео без микрофона (тихо)", "Запись видео без звука и без запроса доступа к микрофону", muteVideoAudio) {
                                 muteVideoAudio = it; ZverPrefs.setMuteVideoAudio(context, it)
                             }
-                            SecurityToggleRow("Перемешивание цифр PIN", "Случайный порядок кнопок при входе в Сейф", pinScramble) {
+                            SecurityToggleRow("Перемешивание цифр PIN", "Каждый раз перемешивает кнопки, чтобы по следу от пальцев не угадали код", pinScramble) {
                                 pinScramble = it; ZverPrefs.setPinScrambleEnabled(context, it)
                             }
-                            SecurityToggleRow("Защита от вырывания", "Резкий рывок (акселерометр+гиро) блокирует экран", snatchLock) {
+                            SecurityToggleRow("Защита от вырывания", "Если телефон резко дёрнули из рук — экран сразу блокируется", snatchLock) {
                                 snatchLock = it; ZverPrefs.setSnatchProtectionEnabled(context, it)
                             }
-                            SecurityToggleRow("Переворот экраном вниз", "Кладёшь экраном вниз → мгновенный стелс", flipDisguise) {
+                            SecurityToggleRow("Переворот экраном вниз", "Кладёшь экраном вниз — сразу включается маскировка", flipDisguise) {
                                 flipDisguise = it; ZverPrefs.setFlipToDisguiseEnabled(context, it)
                             }
-                            SecurityToggleRow("Блок скриншотов и записи экрана", "Выкл по умолчанию (разрешены скрины/видео). Вкл = FLAG_SECURE + щит Android 15", screenRecBlock) {
+                            SecurityToggleRow("Блок скриншотов и записи экрана", "По умолчанию скриншоты разрешены. Если включить — система не даст снять экран", screenRecBlock) {
                                 screenRecBlock = it
                                 ZverPrefs.setScreenRecBlockEnabled(context, it)
                                 com.example.MainActivity.onScreenCapturePolicyChanged?.invoke()
                                 onStatusMessage(if (it) "СКРИНШОТЫ И ЗАПИСЬ ЗАБЛОКИРОВАНЫ" else "СКРИНШОТЫ И ЗАПИСЬ РАЗРЕШЕНЫ")
                             }
                             Text(
-                                text = "Реакция стелс-щита (скриншот/запись в Сейфе или при включённом блоке):",
+                                text = "Реакция защиты (если кто-то делает скриншот или запись экрана):",
                                 color = CyberMuted,
                                 fontSize = 10.sp,
                                 modifier = Modifier.padding(top = 4.dp, bottom = 4.dp)
@@ -434,7 +435,7 @@ fun GhostSettingsDialog(
                                     .testTag("settings_hygiene_badge")
                             ) {
                                 Text(
-                                    text = "🛡️ EOL-Щит: ${hygieneSurface.eolShield.summaryRu}",
+                                    text = "🛡️ Состояние системы: ${hygieneSurface.eolShield.summaryRu}",
                                     color = if (hygieneSurface.eolShield.isEolOrOver365d) CyberRed else NeonCyan,
                                     fontFamily = FontFamily.Monospace,
                                     fontWeight = FontWeight.Bold,
@@ -454,46 +455,46 @@ fun GhostSettingsDialog(
                                 )
                             }
                             SecurityToggleRow(
-                                title = "Мост для чатов и ИИ (Телеграм / Браузер)",
-                                subtitle = "Выкл = полная скрытность. Вкл = Zver видна при прикреплении фото/видео (0 EXIF и выбор по PIN из Сейфа)",
+                                title = "Выбор из Сейфа для Телеги и чатов",
+                                subtitle = "Выкл = полная скрытность. Вкл = при прикреплении фото/видео в чатах можно достать чистый файл прямо из Сейфа по ПИН-коду",
                                 checked = externalBridgeEnabled,
                                 testTag = "settings_external_bridge_switch"
                             ) {
                                 externalBridgeEnabled = it
                                 BridgeManager.setBridgeEnabled(context, it)
                                 onStatusMessage(
-                                    if (it) "МОСТ ДЛЯ ЧАТОВ И ИИ: ВКЛ" else "МОСТ ВЫКЛЮЧЕН (ПОЛНАЯ СКРЫТНОСТЬ)"
+                                    if (it) "ДОСТУП ДЛЯ ЧАТОВ: ВКЛ" else "ДОСТУП ДЛЯ ЧАТОВ ВЫКЛЮЧЕН"
                                 )
                             }
                             SecurityToggleRow(
-                                title = "GCF3-конверт для новых файлов",
-                                subtitle = "128Б заголовок: per-file DEK + keyId HMAC-SHA256 + защита от слияния чанков (100% совместимо с GCF2)",
+                                title = "Усиленное шифрование новых файлов",
+                                subtitle = "Отдельный ключ на каждый новый файл в Сейфе (полная совместимость со старыми записями)",
                                 checked = gcf3EnvelopeEnabled,
                                 testTag = "settings_gcf3_toggle"
                             ) {
                                 gcf3EnvelopeEnabled = it
                                 ZverPrefs.setGcf3EnvelopeEnabled(context, it)
-                                onStatusMessage(if (it) "КОНВЕРТ GCF3 (DEK): ВКЛ ДЛЯ НОВЫХ ЗАПИСЕЙ" else "КОНВЕРТ GCF2: СТАНДАРТ")
+                                onStatusMessage(if (it) "УСИЛЕННОЕ ШИФРОВАНИЕ: ВКЛ" else "ОБЫЧНЫЙ ФОРМАТ СЕЙФА")
                             }
                             SecurityToggleRow(
-                                title = "MP4 Faststart (moov перед mdat)",
-                                subtitle = "Переносит индекс moov в начало MP4 с точным сдвигом stco/co64 — быстрый старт стриминга без скачивания конца файла",
+                                title = "Быстрый старт видео (без пауз в чатах)",
+                                subtitle = "Сразу проигрывает видео с первых секунд при отправке в мессенджеры",
                                 checked = mp4FaststartEnabled,
                                 testTag = "settings_mp4_faststart_toggle"
                             ) {
                                 mp4FaststartEnabled = it
                                 ZverPrefs.setMp4FaststartEnabled(context, it)
-                                onStatusMessage(if (it) "MP4 FASTSTART: ВКЛ (moov В НАЧАЛЕ)" else "MP4 FASTSTART: ВЫКЛ")
+                                onStatusMessage(if (it) "БЫСТРЫЙ СТАРТ ВИДЕО: ВКЛ" else "БЫСТРЫЙ СТАРТ ВИДЕО: ВЫКЛ")
                             }
                             SecurityToggleRow(
-                                title = "Пост-квантовый .ZVB2 (X-Wing)",
-                                subtitle = "Гибрид ML-KEM-768 + X25519 + PBKDF2-SHA256 для совместимости с Chromebook CLI (zvb2_chromebook.py)",
+                                title = "Усиленный бэкап для хромбука (.ZVB2)",
+                                subtitle = "Сверхпрочное шифрование резервной копии Сейфа для расшифровки на ПК",
                                 checked = zvb2PqEnabled,
                                 testTag = "settings_zvb2_pq_toggle"
                             ) {
                                 zvb2PqEnabled = it
                                 ZverPrefs.setZvb2Enabled(context, it)
-                                onStatusMessage(if (it) "БЭКАП ZVB2 (X-Wing PQ): ВКЛ" else "БЭКАП ZVB1 (КЛАССИКА): ВКЛ")
+                                onStatusMessage(if (it) "УСИЛЕННЫЙ БЭКАП ZVB2: ВКЛ" else "ОБЫЧНЫЙ БЭКАП ZVB1: ВКЛ")
                             }
                             OutlinedButton(
                                 onClick = {
@@ -580,21 +581,22 @@ fun GhostSettingsDialog(
                             }
 
                             Spacer(modifier = Modifier.height(10.dp))
-                            Text("4. МАСКИРОВКА ИКОНКИ И КОНТУРЫ PIN", color = CyberGreen, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                            Spacer(modifier = Modifier.height(4.dp))
+                            Text("4. МАСКИРОВКА ИКОНКИ И ВХОД ПО ПИН-КОДУ", color = CyberGreen, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                            Text(
+                                "Без рут-прав Android даёт менять иконку только из готовых вариантов. При любой маскировке на входе всегда открывается рабочий Калькулятор.",
+                                color = CyberMuted,
+                                fontSize = 10.sp,
+                                modifier = Modifier.padding(vertical = 4.dp)
+                            )
                             Row(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .horizontalScroll(rememberScrollState())
                             ) {
-                                CamouflageManager.CamouflageMode.values().forEach { mode ->
+                                CamouflageManager.CamouflageMode.entries.forEach { mode ->
                                     val sel = currentCamo == mode
-                                    val label = when (mode) {
-                                        CamouflageManager.CamouflageMode.ZVER -> "Zver Camera"
-                                        CamouflageManager.CamouflageMode.CALCULATOR -> "Калькулятор"
-                                        CamouflageManager.CamouflageMode.SYSTEM_TOOLS -> "Системные"
-                                    }
+                                    val label = mode.labelRu
                                     Text(
                                         text = label,
                                         color = if (sel) Color.Black else Color.White,
@@ -612,8 +614,20 @@ fun GhostSettingsDialog(
                                                 onStatusMessage("ИКОНКА: $label")
                                             }
                                             .padding(horizontal = 8.dp, vertical = 6.dp)
+                                            .testTag("settings_camo_${mode.name.lowercase()}")
                                     )
                                 }
+                            }
+                            Spacer(modifier = Modifier.height(4.dp))
+                            SecurityToggleRow(
+                                title = "Всегда открывать калькулятор на входе",
+                                subtitle = "Даже если стоит обычная иконка Zver — сначала открывается калькулятор (порог входа твой ПИН + =)",
+                                checked = alwaysCalcGate,
+                                testTag = "settings_always_calc_gate"
+                            ) {
+                                alwaysCalcGate = it
+                                ZverPrefs.setAlwaysCalculatorGateEnabled(context, it)
+                                onStatusMessage(if (it) "ВХОД ТОЛЬКО ЧЕРЕЗ КАЛЬКУЛЯТОР: ВКЛ" else "ЗАМОК ПРИ МАСКИРОВКЕ: АВТО")
                             }
 
                             Spacer(modifier = Modifier.height(8.dp))
@@ -973,7 +987,7 @@ fun GhostSettingsDialog(
 
                             ModeExplanationCard(
                                 title = "☀️ ФОТО (+ PRO И МАКРО-ЗУМ)",
-                                desc = "Работает по профилю Camera2 HAL (стандартный биннинг + ручные ISO/выдержка в PRO-панели, профили качества, стекинг и зум 2x–10x для макросъёмки пломб/номеров). EXIF/GPS вырезаются до шифрования.",
+                                desc = "Обычная или ручная съёмка с настройкой яркости, резкости, профилей качества и увеличением 2x–10x для мелкого текста и деталей. Все скрытые метки вырезаются сразу до шифрования.",
                                 modeKey = "PHOTO",
                                 onSelectMode = { key ->
                                     onSelectMode(key)
@@ -982,7 +996,7 @@ fun GhostSettingsDialog(
                             )
                             ModeExplanationCard(
                                 title = "🎥 ВИДЕОСЪЁМКА (СЕЙФ)",
-                                desc = "Запись защищённого видео со звуком или без звука. После остановки файл очищается от метаданных (udta/meta/stco) и шифруется по AES-256.",
+                                desc = "Запись видео со звуком или в тихом режиме (без микрофона). После стопа видео чистится от меток и сразу шифруется в Сейф.",
                                 modeKey = "VIDEO",
                                 onSelectMode = { key ->
                                     onSelectMode(key)
@@ -990,8 +1004,8 @@ fun GhostSettingsDialog(
                                 }
                             )
                             ModeExplanationCard(
-                                title = "🌙 НОЧНОЙ РЕЖИМ И МУЛЬТИ-СТЕК",
-                                desc = "Автоматически поднимает экспозицию на +0.5 EV, антисмаз ждёт фиксации рук. В шторке можно включить стекинг кадров (HDR-стек, Ночь-стек, Детали+).",
+                                title = "🌙 НОЧНОЙ РЕЖИМ И СКЛЕЙКА КАДРОВ",
+                                desc = "Вытягивает свет в темноте и ждёт пока руки замрут. В шторке можно включить склейку 3 кадров подряд для чистой картинки без шума.",
                                 modeKey = "NIGHT",
                                 onSelectMode = { key ->
                                     onSelectMode(key)
@@ -999,8 +1013,8 @@ fun GhostSettingsDialog(
                                 }
                             )
                             ModeExplanationCard(
-                                title = "🔬 БИО-ВИЗОР v2.2 (13-в-1)",
-                                desc = "Офлайн CV и ML Kit: Пульс rPPG + HRV, Тепло-Кожа, Эйлер x20, Веновизор, Рентген кожи, Тепловизор, Анти-Туман, Скелет, Хлорофилл, Ночь, Поиск ИК, Дорожки ПП (Sobel) и Маркировка OCR.",
+                                title = "🔬 БИО-ВИЗОР (СПЕЦРЕЖИМЫ ЭКРАНА)",
+                                desc = "Усиление зрения без интернета: замер пульса, тепловая карта кожи, усиление дрожи, веновизор, тепловизор, ночник, поиск скрытых камер, дорожки плат и чёткий текст.",
                                 modeKey = "VISOR",
                                 onSelectMode = { key ->
                                     onSelectMode(key)
@@ -1008,13 +1022,13 @@ fun GhostSettingsDialog(
                                 }
                             )
                             ModeExplanationCard(
-                                title = "🛠️ ПЛАТА PCB И АКУСТИК-СТОРОЖ",
-                                desc = "Офлайн инспекция печатных плат (мостики/прогар/пайка), декодер SMD/4-полос и OCR маркировки в «Плата PCB» + реальный PCM-16 шумовой сторож «Акустик-сторож» (-34..-18 дБ).",
+                                title = "🛠️ ПЛАТА И ДАТЧИК ЗВУКА",
+                                desc = "Поиск сгоревших деталей и маркировки на платах + датчик шума через микрофон, который ловит громкие звуки.",
                                 modeKey = null
                             )
                             ModeExplanationCard(
-                                title = "🛡️ ДОЗОР (СТРАЖ ПЕРИМЕТРА v5.0)",
-                                desc = "Автономная охрана: 12x12 детектор движения с фильтром прохожих (2/4/6 сек), датчик удара/стука, авто-CLAHE в темноте, 2-шаговый кроп лица и опциональный триаж в Вику ИИ.",
+                                title = "🛡️ ДОЗОР (ОХРАНА ПЕРИМЕТРА)",
+                                desc = "Оставляешь телефон на посту: сам ловит движение (отсекает случайных прохожих) или стук по столу/двери, щёлкает крупно лицо и скидывает отчёт.",
                                 modeKey = "SENTINEL",
                                 onSelectMode = { key ->
                                     onSelectMode(key)
@@ -1022,8 +1036,8 @@ fun GhostSettingsDialog(
                                 }
                             )
                             ModeExplanationCard(
-                                title = "📄 ДОКУМЕНТЫ (ЛАЗЕРНЫЙ УРОВЕНЬ)",
-                                desc = "Включает прицел параллельности к столу/листу (зелёный круг при ровном телефоне) — текст фиксируется без трапеций и перекосов.",
+                                title = "📄 ДОКУМЕНТЫ (УРОВЕНЬ ЛИСТА)",
+                                desc = "Показывает зелёный круг, когда телефон лежит ровно над бумагой — текст фоткается без перекосов.",
                                 modeKey = "DOCUMENTS",
                                 onSelectMode = { key ->
                                     onSelectMode(key)
@@ -1031,8 +1045,8 @@ fun GhostSettingsDialog(
                                 }
                             )
                             ModeExplanationCard(
-                                title = "🎙️ ГОЛОСОВОЕ УПРАВЛЕНИЕ (ИНСТРУМЕНТ)",
-                                desc = "Запускается из шторки инструментов: «Снять», «Приблизь к лицу», «Сброс», «Фонарик». Работает через локальный микрофон.",
+                                title = "🎙️ ГОЛОСОВОЕ УПРАВЛЕНИЕ",
+                                desc = "Скажи «Снять», «Приблизь к лицу», «Сброс» или «Фонарик» — камера сделает сама без касания экрана.",
                                 modeKey = "VOICE",
                                 onSelectMode = { key ->
                                     onSelectMode(key)
@@ -1040,8 +1054,8 @@ fun GhostSettingsDialog(
                                 }
                             )
                             ModeExplanationCard(
-                                title = "🕶️ СТЕЛС-ЭКРАН (ИНСТРУМЕНТ / МЕНЮ ⋮)",
-                                desc = "Маскирует экран под чёрный экран, часы блокировки или браузер. Снимок делается кнопками громкости или тапом. Доступен из шторки и меню ⋮.",
+                                title = "🕶️ ЧЁРНЫЙ ЭКРАН (СТЕЛС)",
+                                desc = "Прикидывается выключенным экраном, часами или браузером. Фото делается кнопками громкости или касанием.",
                                 modeKey = "STEALTH",
                                 onSelectMode = { key ->
                                     onSelectMode(key)

@@ -48,7 +48,7 @@ class P0DiagnosticsAndFixesTest {
     @Test
     fun testCamouflageManifestAliasesResolveAndToggleWithoutCrash() {
         val aliasCheck = CamouflageManager.verifyManifestAliases(context)
-        assertEquals(3, aliasCheck.size)
+        assertEquals(5, aliasCheck.size)
         for ((mode, exists) in aliasCheck) {
             assertTrue("Expected manifest <activity-alias> for $mode to resolve", exists)
             val component = mode.getComponentName(context)

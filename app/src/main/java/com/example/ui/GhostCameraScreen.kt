@@ -166,6 +166,7 @@ fun GhostCameraScreen(
     var showCamouflageDialog by remember { mutableStateOf(false) }
     var showSettingsDialog by remember { mutableStateOf(false) }
     var showSelfTestDialog by remember { mutableStateOf(false) }
+    var showObscuraDialog by remember { mutableStateOf(false) }
     var isToolsDrawerOpen by remember { mutableStateOf(false) }
     var isTopOverflowMenuOpen by remember { mutableStateOf(false) }
     var showVikaSheet by remember { mutableStateOf(false) }
@@ -2477,6 +2478,10 @@ fun GhostCameraScreen(
             onUnlockPinRequested = {
                 forcePinSetupFlow = false
                 showVaultDialog = true
+            },
+            onOpenObscuraPicker = {
+                isToolsDrawerOpen = false
+                showObscuraDialog = true
             }
         )
 
@@ -2751,6 +2756,7 @@ fun GhostCameraScreen(
             showPcbLabDialog = showPcbLabDialog,
             showPanicConfirm = showPanicConfirm,
             showSelfTestDialog = showSelfTestDialog,
+            showObscuraDialog = showObscuraDialog,
             eglRecordableOk = if (gpuVisorFailed) false else glRenderer.eglRecordableOk,
             imageCapture = imageCapture,
             captureExecutor = captureExecutor,
@@ -2833,6 +2839,12 @@ fun GhostCameraScreen(
                 pinSessionLockedWarning = false
                 showPanicConfirm = false
                 lastStatusMessage = "СХРОН И КЛЮЧИ ПОЛНОСТЬЮ УНИЧТОЖЕНЫ"
+            },
+            onDismissObscura = { showObscuraDialog = false },
+            onObscuraSavedToVault = { msg ->
+                vaultCount = GhostCryptoVault.totalVaultItemsCount(context)
+                lastStatusMessage = msg
+                showObscuraDialog = false
             }
         )
     }

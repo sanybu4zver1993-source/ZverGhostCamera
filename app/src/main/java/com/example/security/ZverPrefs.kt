@@ -54,6 +54,7 @@ object ZverPrefs {
     private const val KEY_LAST_SCREEN_PANIC_SUMMARY = "last_screen_panic_summary"
     private const val KEY_ZVB2_PQ_ENABLED = "zvb2_pq_enabled"
     private const val KEY_ZVB2_PEER_XWING_PK = "zvb2_peer_xwing_pk"
+    private const val KEY_ALWAYS_CALCULATOR_GATE = "always_calculator_gate_enabled"
 
     enum class VolumeKeyAction(val labelRu: String) {
         SHUTTER_OR_VIDEO("Кадр / Видео"),
@@ -516,5 +517,14 @@ object ZverPrefs {
             editor.putString(KEY_ZVB2_PEER_XWING_PK, clean)
         }
         editor.apply()
+    }
+
+    fun isAlwaysCalculatorGateEnabled(context: Context): Boolean =
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_ALWAYS_CALCULATOR_GATE, false)
+
+    fun setAlwaysCalculatorGateEnabled(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit().putBoolean(KEY_ALWAYS_CALCULATOR_GATE, enabled).apply()
     }
 }

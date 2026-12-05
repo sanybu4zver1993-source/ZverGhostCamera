@@ -157,6 +157,7 @@ fun GhostVaultDialog(
 
     var showWipeConfirm by remember { mutableStateOf(false) }
     var showPrivacyEditor by remember { mutableStateOf(false) }
+    var showPrivacyEditorStandalone by remember { mutableStateOf(false) }
     var showPhotoEditor by remember { mutableStateOf(false) }
     var showPcbLab by remember { mutableStateOf(false) }
     var showVikaAi by remember { mutableStateOf(false) }
@@ -815,6 +816,14 @@ fun GhostVaultDialog(
                             )
                         }
                         Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (selectedFile == null && selectedRamId == null && selectedMonoId == null) {
+                                TextButton(
+                                    onClick = { showPrivacyEditorStandalone = true },
+                                    modifier = Modifier.testTag("vault_open_obscura_picker")
+                                ) {
+                                    Text("🎭 МАСКА", color = CyberCyan, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 10.sp)
+                                }
+                            }
                             if (unlockedProfile == GhostCryptoVault.VaultProfile.DECOY && selectedFile == null && selectedRamId == null && selectedMonoId == null) {
                                 TextButton(
                                     onClick = {
@@ -954,9 +963,28 @@ fun GhostVaultDialog(
                                         .padding(horizontal = 8.dp, vertical = 6.dp)
                                 )
 
-                                if (decryptedBitmap != null) {
+                                val isSelectedDiskVideo = selectedFile != null && GhostCryptoVault.isVideoFile(selectedFile!!)
+                                if (decryptedBitmap != null || decryptedVideoFile != null || isSelectedDiskVideo) {
                                     Button(
-                                        onClick = { showPrivacyEditor = true },
+                                        onClick = {
+                                            if (decryptedBitmap == null && decryptedVideoFile == null && selectedFile != null && isSelectedDiskVideo) {
+                                                scope.launch {
+                                                    isDecrypting = true
+                                                    try {
+                                                        decryptedVideoFile = withContext(Dispatchers.IO) {
+                                                            GhostCryptoVault.decryptToEphemeralFileAuthorized(context, selectedFile!!)
+                                                        }
+                                                        showPrivacyEditor = true
+                                                    } catch (e: Exception) {
+                                                        statusMessage = "ОШИБКА ПОДГОТОВКИ ВИДЕО: ${e.message}"
+                                                    } finally {
+                                                        isDecrypting = false
+                                                    }
+                                                }
+                                            } else {
+                                                showPrivacyEditor = true
+                                            }
+                                        },
                                         colors = ButtonDefaults.buttonColors(containerColor = CyberCyan.copy(alpha = 0.2f)),
                                         shape = RoundedCornerShape(6.dp),
                                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
@@ -966,7 +994,9 @@ fun GhostVaultDialog(
                                         Spacer(modifier = Modifier.width(4.dp))
                                         Text("МАСКА", fontFamily = FontFamily.Monospace, fontSize = 10.sp, color = CyberCyan)
                                     }
+                                }
 
+                                if (decryptedBitmap != null) {
                                     Button(
                                         onClick = { showPhotoEditor = true },
                                         colors = ButtonDefaults.buttonColors(containerColor = CyberAmber.copy(alpha = 0.2f)),
@@ -1004,7 +1034,6 @@ fun GhostVaultDialog(
                                     }
                                 }
 
-                                val isSelectedDiskVideo = selectedFile != null && GhostCryptoVault.isVideoFile(selectedFile!!)
                                 if (decryptedBitmap != null || decryptedVideoFile != null || isSelectedDiskVideo) {
                                     Button(
                                         onClick = {
@@ -2574,12 +2603,26 @@ fun GhostVaultDialog(
                 )
             }
 
-            if (showPrivacyEditor && decryptedBitmap != null) {
+            if (showPrivacyEditor && (decryptedBitmap != null || decryptedVideoFile != null)) {
                 PrivacyEditorDialog(
-                    sourceBitmap = decryptedBitmap!!,
+                    sourceBitmap = decryptedBitmap,
+                    sourceVideoFile = voicePreviewFile ?: decryptedVideoFile,
                     onDismiss = { showPrivacyEditor = false },
                     onSavedToVault = { msg ->
                         showPrivacyEditor = false
+                        statusMessage = msg
+                        refreshFiles()
+                    }
+                )
+            }
+
+            if (showPrivacyEditorStandalone) {
+                PrivacyEditorDialog(
+                    sourceBitmap = null,
+                    sourceVideoFile = null,
+                    onDismiss = { showPrivacyEditorStandalone = false },
+                    onSavedToVault = { msg ->
+                        showPrivacyEditorStandalone = false
                         statusMessage = msg
                         refreshFiles()
                     }

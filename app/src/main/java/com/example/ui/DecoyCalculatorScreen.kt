@@ -149,6 +149,26 @@ fun DecoyCalculatorScreen(
         resetOnNextDigit = true
     }
 
+    val liveExprPreview = remember(firstOperand, pendingOp, display, resetOnNextDigit) {
+        val a = firstOperand
+        val op = pendingOp
+        val b = display.toBigDecimalOrNull()
+        if (a != null && op != null && b != null && !resetOnNextDigit) {
+            "= ${evaluate(a, op, b)}"
+        } else {
+            null
+        }
+    }
+    val shownHistoryLine = remember(firstOperand, pendingOp, display, resetOnNextDigit, historyLine) {
+        val a = firstOperand
+        val op = pendingOp
+        if (a != null && op != null && !resetOnNextDigit) {
+            "${formatDecimal(a)} $op $display"
+        } else {
+            historyLine
+        }
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -168,7 +188,7 @@ fun DecoyCalculatorScreen(
             horizontalAlignment = Alignment.End
         ) {
             Text(
-                text = historyLine,
+                text = shownHistoryLine,
                 color = CalcTextMuted,
                 fontSize = 20.sp,
                 maxLines = 1,
@@ -187,6 +207,21 @@ fun DecoyCalculatorScreen(
                     .fillMaxWidth()
                     .testTag("calc_display")
             )
+            if (liveExprPreview != null) {
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = liveExprPreview,
+                    color = CalcTextMuted,
+                    fontSize = 24.sp,
+                    fontWeight = FontWeight.Normal,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.End,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("calc_live_preview")
+                )
+            }
         }
 
         Spacer(modifier = Modifier.height(12.dp))

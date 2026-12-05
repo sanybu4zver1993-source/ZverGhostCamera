@@ -461,5 +461,27 @@
 - **Chromebook CLI (`python3 tools/zvb2_chromebook.py self-test`):** `TEST VERIFIED` (`SELF-TEST OK: RFC7748 X25519 + ML-KEM-768 + X-Wing + ZVB2 passed!`).
 - **На физическом устройстве Redmi 13C (`23108RN04Y`, Android 15) и Dell Chromebook 3189:** живой обмен `.zvb2` между телефоном и Linux Crostini, копирование длинных ключей через буфер и установка подписанного Release APK — `UNVERIFIED` до проверки на железе.
 
+---
+
+## 2026-12-04 — Часть Н (ObscuraCam для фото и видео, 5-алиасный камуфляж + обязательный калькулятор, упрощённый русский интерфейс)
+
+### 1. Реализованные изменения
+- **«Маска и пиксели» (ObscuraCam для фото, скриншотов и видео):**
+  - **`OfflinePrivacyEngine.kt`:** добавлены режим зоны `RedactionStyle.INVERSE` («Негатив»), индивидуальный стиль и маска на каждую зону (`NormalizedRegion.style`, `NormalizedRegion.maskPreset`), полнокадровые эффекты `FullFrameEffectConfig` + `ColorEffectMode` (`COLORIZE_BLUE`, `COLORIZE_RED`, `COLORIZE_GREEN`, `COLORIZE_YELLOW`, `INVERSE`, `POSTERIZE`, `BW_CONTRAST`), быстрые пресеты `ObscuraQuickPreset`, ползунки интенсивности, контраста и размера пикселей (полного кадра и зон), а также 8-точечное определение маркеров и перетаскивание углов/сторон (`RegionHandle`, `detectRegionHandle`, `resizeRegionByHandle`). Исправлен режим `invertMode` («Скрыть всё вокруг»): кроп исходного участка выполняется напрямую (`workingBase.eraseColor(Color.BLACK)` + `Bitmap.createBitmap`) с сохранением чёткого выделенного фрагмента (номер/код/лицо).
+  - **`ObscuraVideoProcessor.kt` (новый файл):** офлайн-обработчик MP4-видео (`MediaExtractor` → декодер `MediaCodec` с `createInputSurface` / RGB-буфер → `OfflinePrivacyEngine.applyRedactions` на каждый кадр → H.264 `MediaCodec` + zero-copy перенос AAC-аудио в `MediaMuxer` → прогон через `Mp4Sanitizer` с Faststart, прогрессом и `StorageBudget`).
+  - **`PrivacyEditorDialog.kt`:** объединён в единый редактор `sourceBitmap: Bitmap? = null, sourceVideoFile: File? = null` со встроенным `PickVisualMedia(ImageAndVideo)`, таймлайном/превью-ползунком и кнопкой воспроизведения видео, 8-точечным ресайзом и перемещением зон, плавающей панелью стиля выделенной зоны, 2 компактными вкладками (`🎯 ЗОНЫ И СТИЛЬ` и `🎨 ЦВЕТ И ПИКСЕЛИ`) и необрезанными кнопками экспорта `>= 48.dp` (`В СЕЙФ (ЧИСТО)`, `ГАЛЕРЕЯ` через `VaultCleanExporter`, `ОТПРАВИТЬ`).
+  - **`GhostVaultDialog.kt` + `CameraHudComponents.kt` + `CameraDialogsLayer.kt` + `GhostCameraScreen.kt`:** добавлен запуск редактора напрямую для видео из Сейфа (включая потоковую расшифровку GCF2/GCF3 во временный RAM/кэш-файл под шредер), кнопка `🎭 МАСКА` в шапке Сейфа и пункт «Маска и пиксели (Фото/Видео)» в верхнем меню `⋮`.
+- **Камуфляж без root + всегда рабочий Калькулятор на входе:**
+  - **`AndroidManifest.xml` + `CamouflageManager.kt` + `res/drawable/ic_launcher_weather.xml`, `ic_launcher_notes.xml`:** добавлены ещё 2 предкомпилированных `<activity-alias>` («Погода» и «Заметки» к «Зверь», «Калькулятор», «Системные утилиты» — всего 5 алиасов, честное ограничение Android без root).
+  - **`ZverPrefs.kt` + `MainActivity.kt` + `DecoyCalculatorScreen.kt` + `GhostSettingsDialog.kt`:** добавлен тумблер `isAlwaysCalculatorGateEnabled` (`settings_always_calc_gate`); `CamouflageManager.shouldShowCalculatorGate(context)` открывает `DecoyCalculatorScreen` при любой маскировочной иконке (включая «Погода», «Заметки», «Системные») или при включённом тумблере; добавлен предпросмотр результата `calc_live_preview` (`= 186` при вводе `93 + 93` до нажатия `=`).
+- **Простой русский язык («по-пацански понятно»):**
+  - В `GhostSettingsDialog.kt`, `CyberVisorEngine.kt`, `CameraHudComponents.kt` и `PrivacyEditorDialog.kt` заменены тяжёлые англицизмы и термины (например, `ZLIB-ДЕТЕКТ` → `Движение/тепло`, `EDGE_TRACE` → `Контуры и платы`, `OCR_CONTRAST` → `Чёткий текст`, простые пояснения кодеков и настроек камуфляжа) с сохранением всех `testTag`.
+
+### 2. Верификация Части Н
+- **Debug сборка (`compile_applet`):** `BUILD VERIFIED`.
+- **Release R8 сборка (`gradle :app:minifyReleaseWithR8 --offline --console=plain`):** `BUILD VERIFIED` (`BUILD SUCCESSFUL`).
+- **Локальные тесты (`gradle :app:testDebugUnitTest --offline --console=plain`):** `TEST VERIFIED` — **`CLASSES=32 TESTS=164 FAIL=0 ERR=0 SKIP=0`** (все 164 теста зелёные, включая `PartNObscuraVideoAndCamoTest` **7/7 PASS** и `P0DiagnosticsAndFixesTest` **5/5 алиасов**).
+- **На физическом устройстве Redmi 13C (`23108RN04Y`, Android 15 / HyperOS 2.0):** аппаратный экспорт MP4 через `ObscuraVideoProcessor`, скорость перекодирования, работа `PickVisualMedia` и обновление ярлыков лаунчера HyperOS — `UNVERIFIED` до проверки на телефоне.
+
 
 

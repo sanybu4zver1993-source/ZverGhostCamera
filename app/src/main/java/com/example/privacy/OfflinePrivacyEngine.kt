@@ -29,10 +29,57 @@ import kotlin.math.roundToInt
 object OfflinePrivacyEngine {
 
     enum class RedactionStyle(val labelRu: String) {
-        BLACKOUT("ЗАЛИВКА"),
+        BLACKOUT("ЗАКРАСИТЬ"),
         PIXELATE("МОЗАИКА"),
-        BLUR("РАЗМЫТИЕ"),
+        BLUR("РАЗМЫТЬ"),
+        INVERSE("НЕГАТИВ"),
         MASK("МАСКА")
+    }
+
+    enum class ColorEffectMode(val labelRu: String) {
+        NONE("Обычный цвет"),
+        INVERSE("Негатив"),
+        COLORIZE_BLUE("Синий"),
+        COLORIZE_RED("Красный"),
+        COLORIZE_GREEN("Зелёный"),
+        COLORIZE_AMBER("Жёлтый"),
+        POSTERIZE("Плакат"),
+        BW_CONTRAST("Ч/Б контраст")
+    }
+
+    enum class ObscuraQuickPreset(val labelRu: String) {
+        BASE("База"),
+        HEAVY_MOSAIC("Крупная мозаика"),
+        CYBER_NEGATIVE("Негатив + резкость"),
+        BLUE_FILTER("Синий фильтр"),
+        HIDE_AROUND("Скрыть всё вокруг")
+    }
+
+    data class FullFrameEffectConfig(
+        val fullPixelateBlockSize: Int = 0, // 0 = off; 8..64 = block granularity
+        val zonePixelateBlockSize: Int = 0, // 0 = auto; 6..64 = user slider
+        val colorEffect: ColorEffectMode = ColorEffectMode.NONE,
+        val colorIntensity: Float = 0.85f,
+        val contrast: Float = 1.0f,
+        val posterizeLevels: Int = 4
+    ) {
+        fun isActive(): Boolean =
+            fullPixelateBlockSize >= 4 ||
+                colorEffect != ColorEffectMode.NONE ||
+                kotlin.math.abs(contrast - 1.0f) > 0.03f
+    }
+
+    enum class RegionHandle {
+        NONE,
+        BODY,
+        TOP_LEFT,
+        TOP_RIGHT,
+        BOTTOM_LEFT,
+        BOTTOM_RIGHT,
+        LEFT,
+        RIGHT,
+        TOP,
+        BOTTOM
     }
 
     enum class MaskPreset(val labelRu: String, val shortBadge: String) {
@@ -55,7 +102,9 @@ object OfflinePrivacyEngine {
         val id: String,
         val rect: RectF, // normalized [0f..1f]
         val kind: RegionKind,
-        val rollDeg: Float = 0f
+        val rollDeg: Float = 0f,
+        val style: RedactionStyle? = null,
+        val maskPreset: MaskPreset? = null
     )
 
     data class DetectionResult(
@@ -90,6 +139,73 @@ object OfflinePrivacyEngine {
         val newLeft = (cx - nw * 0.5f).coerceIn(0f, 1f - nw)
         val newTop = (cy - nh * 0.5f).coerceIn(0f, 1f - nh)
         return RectF(newLeft, newTop, newLeft + nw, newTop + nh)
+    }
+
+    fun detectRegionHandle(
+        rect: RectF,
+        nx: Float,
+        ny: Float,
+        hitMarginNorm: Float = 0.045f
+    ): RegionHandle {
+        val l = min(rect.left, rect.right)
+        val t = min(rect.top, rect.bottom)
+        val r = max(rect.left, rect.right)
+        val b = max(rect.top, rect.bottom)
+        val nearL = kotlin.math.abs(nx - l) <= hitMarginNorm && ny in (t - hitMarginNorm)..(b + hitMarginNorm)
+        val nearR = kotlin.math.abs(nx - r) <= hitMarginNorm && ny in (t - hitMarginNorm)..(b + hitMarginNorm)
+        val nearT = kotlin.math.abs(ny - t) <= hitMarginNorm && nx in (l - hitMarginNorm)..(r + hitMarginNorm)
+        val nearB = kotlin.math.abs(ny - b) <= hitMarginNorm && nx in (l - hitMarginNorm)..(r + hitMarginNorm)
+        return when {
+            nearL && nearT -> RegionHandle.TOP_LEFT
+            nearR && nearT -> RegionHandle.TOP_RIGHT
+            nearL && nearB -> RegionHandle.BOTTOM_LEFT
+            nearR && nearB -> RegionHandle.BOTTOM_RIGHT
+            nearL -> RegionHandle.LEFT
+            nearR -> RegionHandle.RIGHT
+            nearT -> RegionHandle.TOP
+            nearB -> RegionHandle.BOTTOM
+            nx in l..r && ny in t..b -> RegionHandle.BODY
+            else -> RegionHandle.NONE
+        }
+    }
+
+    fun resizeRegionByHandle(
+        rect: RectF,
+        handle: RegionHandle,
+        dxNorm: Float,
+        dyNorm: Float,
+        minSpan: Float = 0.05f
+    ): RectF {
+        if (handle == RegionHandle.BODY) return moveRegionClamped(rect, dxNorm, dyNorm)
+        if (handle == RegionHandle.NONE) return RectF(rect)
+        var l = min(rect.left, rect.right)
+        var t = min(rect.top, rect.bottom)
+        var r = max(rect.left, rect.right)
+        var b = max(rect.top, rect.bottom)
+        when (handle) {
+            RegionHandle.TOP_LEFT -> {
+                l = (l + dxNorm).coerceIn(0f, r - minSpan)
+                t = (t + dyNorm).coerceIn(0f, b - minSpan)
+            }
+            RegionHandle.TOP_RIGHT -> {
+                r = (r + dxNorm).coerceIn(l + minSpan, 1f)
+                t = (t + dyNorm).coerceIn(0f, b - minSpan)
+            }
+            RegionHandle.BOTTOM_LEFT -> {
+                l = (l + dxNorm).coerceIn(0f, r - minSpan)
+                b = (b + dyNorm).coerceIn(t + minSpan, 1f)
+            }
+            RegionHandle.BOTTOM_RIGHT -> {
+                r = (r + dxNorm).coerceIn(l + minSpan, 1f)
+                b = (b + dyNorm).coerceIn(t + minSpan, 1f)
+            }
+            RegionHandle.LEFT -> l = (l + dxNorm).coerceIn(0f, r - minSpan)
+            RegionHandle.RIGHT -> r = (r + dxNorm).coerceIn(l + minSpan, 1f)
+            RegionHandle.TOP -> t = (t + dyNorm).coerceIn(0f, b - minSpan)
+            RegionHandle.BOTTOM -> b = (b + dyNorm).coerceIn(t + minSpan, 1f)
+            else -> Unit
+        }
+        return RectF(l, t, r, b)
     }
 
     /**
@@ -421,9 +537,111 @@ object OfflinePrivacyEngine {
     }
 
     /**
-     * Applies selected redactions onto a fresh ARGB_8888 bitmap without mutating [source].
-     * When [style] == [RedactionStyle.MASK], renders stylized full-face animal/clown/skull masks
-     * (or user-imported transparent PNG) scaled by [maskScale] and rotated by detected head roll.
+     * Applies full-frame Pixelate / Colorize / Negative / Posterize / Contrast effects
+     * onto a fresh ARGB_8888 bitmap without mutating [source].
+     */
+    fun applyFullFrameEffects(
+        source: Bitmap,
+        config: FullFrameEffectConfig
+    ): Bitmap {
+        if (!config.isActive()) {
+            return source.copy(Bitmap.Config.ARGB_8888, true)
+        }
+        val w = source.width
+        val h = source.height
+        val pixBase = if (config.fullPixelateBlockSize >= 4) {
+            createPixelatedCopy(source, config.fullPixelateBlockSize.coerceIn(4, max(8, min(w, h) / 2)))
+        } else {
+            source.copy(Bitmap.Config.ARGB_8888, true)
+        }
+        val needsPixelPass = config.colorEffect != ColorEffectMode.NONE ||
+            kotlin.math.abs(config.contrast - 1.0f) > 0.03f
+        if (!needsPixelPass) return pixBase
+
+        val intensity = config.colorIntensity.coerceIn(0f, 1f)
+        val contrast = config.contrast.coerceIn(0.6f, 1.8f)
+        val levels = config.posterizeLevels.coerceIn(2, 8)
+        val pixels = IntArray(w * h)
+        pixBase.getPixels(pixels, 0, w, 0, 0, w, h)
+
+        val tintRgb = when (config.colorEffect) {
+            ColorEffectMode.COLORIZE_BLUE -> intArrayOf(30, 136, 255)
+            ColorEffectMode.COLORIZE_RED -> intArrayOf(255, 48, 72)
+            ColorEffectMode.COLORIZE_GREEN -> intArrayOf(0, 230, 118)
+            ColorEffectMode.COLORIZE_AMBER -> intArrayOf(255, 193, 7)
+            else -> null
+        }
+
+        val cLut = if (kotlin.math.abs(contrast - 1.0f) > 0.03f) {
+            IntArray(256) { v -> ((v - 128) * contrast + 128f).roundToInt().coerceIn(0, 255) }
+        } else null
+
+        val postLut = if (config.colorEffect == ColorEffectMode.POSTERIZE) {
+            val step = 255f / (levels - 1).toFloat()
+            IntArray(256) { v ->
+                val bin = ((v / 255f) * (levels - 1)).roundToInt().coerceIn(0, levels - 1)
+                (bin * step).roundToInt().coerceIn(0, 255)
+            }
+        } else null
+
+        for (i in pixels.indices) {
+            val c = pixels[i]
+            var r = (c ushr 16) and 0xFF
+            var g = (c ushr 8) and 0xFF
+            var b = c and 0xFF
+            if (cLut != null) {
+                r = cLut[r]; g = cLut[g]; b = cLut[b]
+            }
+            when (config.colorEffect) {
+                ColorEffectMode.INVERSE -> {
+                    val ir = 255 - r; val ig = 255 - g; val ib = 255 - b
+                    r = (r + (ir - r) * intensity).roundToInt().coerceIn(0, 255)
+                    g = (g + (ig - g) * intensity).roundToInt().coerceIn(0, 255)
+                    b = (b + (ib - b) * intensity).roundToInt().coerceIn(0, 255)
+                }
+                ColorEffectMode.POSTERIZE -> {
+                    if (postLut != null) {
+                        val pr = postLut[r]; val pg = postLut[g]; val pb = postLut[b]
+                        r = (r + (pr - r) * intensity).roundToInt().coerceIn(0, 255)
+                        g = (g + (pg - g) * intensity).roundToInt().coerceIn(0, 255)
+                        b = (b + (pb - b) * intensity).roundToInt().coerceIn(0, 255)
+                    }
+                }
+                ColorEffectMode.BW_CONTRAST -> {
+                    val luma = (77 * r + 150 * g + 29 * b) ushr 8
+                    val bw = if (luma > 128) min(255, luma + 18) else max(0, luma - 18)
+                    r = (r + (bw - r) * intensity).roundToInt().coerceIn(0, 255)
+                    g = (g + (bw - g) * intensity).roundToInt().coerceIn(0, 255)
+                    b = (b + (bw - b) * intensity).roundToInt().coerceIn(0, 255)
+                }
+                ColorEffectMode.COLORIZE_BLUE,
+                ColorEffectMode.COLORIZE_RED,
+                ColorEffectMode.COLORIZE_GREEN,
+                ColorEffectMode.COLORIZE_AMBER -> {
+                    if (tintRgb != null) {
+                        val luma = ((77 * r + 150 * g + 29 * b) ushr 8) / 255f
+                        val tr = (tintRgb[0] * (0.25f + 0.75f * luma)).roundToInt().coerceIn(0, 255)
+                        val tg = (tintRgb[1] * (0.25f + 0.75f * luma)).roundToInt().coerceIn(0, 255)
+                        val tb = (tintRgb[2] * (0.25f + 0.75f * luma)).roundToInt().coerceIn(0, 255)
+                        r = (r + (tr - r) * intensity).roundToInt().coerceIn(0, 255)
+                        g = (g + (tg - g) * intensity).roundToInt().coerceIn(0, 255)
+                        b = (b + (tb - b) * intensity).roundToInt().coerceIn(0, 255)
+                    }
+                }
+                ColorEffectMode.NONE -> Unit
+            }
+            pixels[i] = (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+        }
+        pixBase.setPixels(pixels, 0, w, 0, 0, w, h)
+        return pixBase
+    }
+
+    /**
+     * Applies selected full-frame effects and per-zone redactions onto a fresh ARGB_8888 bitmap
+     * without mutating [source].
+     * - Supports per-region [NormalizedRegion.style] overrides (`BLACKOUT`, `PIXELATE`, `BLUR`, `INVERSE`, `MASK`).
+     * - When [invertMode] is true ("Скрыть всё вокруг"), obscures everything OUTSIDE [regions] and
+     *   keeps the selected zones completely sharp and visible (ObscuraCam keep-only mode).
      */
     fun applyRedactions(
         source: Bitmap,
@@ -432,70 +650,97 @@ object OfflinePrivacyEngine {
         invertMode: Boolean,
         maskPreset: MaskPreset = MaskPreset.CLOWN,
         maskScale: Float = 1.15f,
-        customMaskBitmap: Bitmap? = null
+        customMaskBitmap: Bitmap? = null,
+        fullFrameConfig: FullFrameEffectConfig = FullFrameEffectConfig()
     ): Bitmap {
         val w = source.width
         val h = source.height
-        val out = source.copy(Bitmap.Config.ARGB_8888, true)
-        if (regions.isEmpty()) return out
+        val workingBase = if (fullFrameConfig.isActive()) {
+            applyFullFrameEffects(source, fullFrameConfig)
+        } else {
+            source.copy(Bitmap.Config.ARGB_8888, true)
+        }
+        if (regions.isEmpty()) return workingBase
 
         val pixelRegions = regions.mapNotNull { r ->
             val left = (min(r.rect.left, r.rect.right) * w).toInt().coerceIn(0, w - 1)
             val top = (min(r.rect.top, r.rect.bottom) * h).toInt().coerceIn(0, h - 1)
             val right = (max(r.rect.left, r.rect.right) * w).toInt().coerceIn(1, w)
             val bottom = (max(r.rect.top, r.rect.bottom) * h).toInt().coerceIn(1, h)
-            if (right - left >= 4 && bottom - top >= 4) Pair(Rect(left, top, right, bottom), r.rollDeg) else null
+            if (right - left >= 4 && bottom - top >= 4) {
+                Triple(Rect(left, top, right, bottom), r.rollDeg, r)
+            } else null
         }
-        if (pixelRegions.isEmpty()) return out
+        if (pixelRegions.isEmpty()) return workingBase
 
-        val canvas = Canvas(out)
+        val canvas = Canvas(workingBase)
 
         if (invertMode) {
             when (style) {
                 RedactionStyle.BLACKOUT, RedactionStyle.MASK -> {
-                    canvas.drawColor(Color.BLACK)
+                    workingBase.eraseColor(Color.BLACK)
                 }
                 RedactionStyle.PIXELATE -> {
-                    val pix = createPixelatedCopy(source, blockSize = max(14, min(w, h) / 28))
+                    val block = fullFrameConfig.zonePixelateBlockSize.takeIf { it >= 6 }
+                        ?: max(14, min(w, h) / 28)
+                    val pix = createPixelatedCopy(workingBase, blockSize = block)
                     canvas.drawBitmap(pix, 0f, 0f, null)
                     pix.recycle()
                 }
                 RedactionStyle.BLUR -> {
-                    val blurred = createFastBoxBlurCopy(source, scaleFactor = 18)
+                    val blurred = createFastBoxBlurCopy(workingBase, scaleFactor = 18)
                     canvas.drawBitmap(blurred, 0f, 0f, null)
                     blurred.recycle()
                 }
+                RedactionStyle.INVERSE -> {
+                    val inv = createInvertedRectBitmap(workingBase, Rect(0, 0, w, h))
+                    canvas.drawBitmap(inv, 0f, 0f, null)
+                    inv.recycle()
+                }
             }
-            for ((rect, _) in pixelRegions) {
-                canvas.drawBitmap(source, rect, rect, null)
+            for ((rect, _, _) in pixelRegions) {
+                val rw = rect.width().coerceAtLeast(1)
+                val rh = rect.height().coerceAtLeast(1)
+                val patch = Bitmap.createBitmap(source, rect.left, rect.top, rw, rh)
+                canvas.drawBitmap(patch, rect.left.toFloat(), rect.top.toFloat(), null)
+                patch.recycle()
             }
-            return out
+            return workingBase
         }
 
         val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-        for ((rect, rollDeg) in pixelRegions) {
-            when (style) {
+        for ((rect, rollDeg, region) in pixelRegions) {
+            val zoneStyle = region.style ?: style
+            val zoneMask = region.maskPreset ?: maskPreset
+            when (zoneStyle) {
                 RedactionStyle.BLACKOUT -> {
                     paint.style = Paint.Style.FILL
                     paint.color = Color.BLACK
                     canvas.drawRect(rect, paint)
                 }
                 RedactionStyle.PIXELATE -> {
+                    val block = fullFrameConfig.zonePixelateBlockSize.takeIf { it >= 6 }
+                        ?: max(10, min(rect.width(), rect.height()) / 10)
                     drawJitteredMosaic(
                         canvas = canvas,
-                        source = source,
+                        source = workingBase,
                         rect = rect,
-                        blockSize = max(10, min(rect.width(), rect.height()) / 10)
+                        blockSize = block
                     )
                 }
                 RedactionStyle.BLUR -> {
                     val rw = rect.width()
                     val rh = rect.height()
-                    val crop = Bitmap.createBitmap(source, rect.left, rect.top, rw, rh)
+                    val crop = Bitmap.createBitmap(workingBase, rect.left, rect.top, rw, rh)
                     val blurred = createFastBoxBlurCopy(crop, scaleFactor = 14)
                     canvas.drawBitmap(blurred, rect.left.toFloat(), rect.top.toFloat(), null)
                     crop.recycle()
                     blurred.recycle()
+                }
+                RedactionStyle.INVERSE -> {
+                    val invCrop = createInvertedRectBitmap(workingBase, rect)
+                    canvas.drawBitmap(invCrop, rect.left.toFloat(), rect.top.toFloat(), null)
+                    invCrop.recycle()
                 }
                 RedactionStyle.MASK -> {
                     val scaledBounds = computeScaledMaskBounds(rect, maskScale, w, h)
@@ -503,12 +748,31 @@ object OfflinePrivacyEngine {
                         canvas = canvas,
                         bounds = scaledBounds,
                         rollDeg = rollDeg,
-                        preset = maskPreset,
+                        preset = zoneMask,
                         customMaskBitmap = customMaskBitmap
                     )
                 }
             }
         }
+        return workingBase
+    }
+
+    private fun createInvertedRectBitmap(src: Bitmap, rect: Rect): Bitmap {
+        val rw = rect.width().coerceAtLeast(1)
+        val rh = rect.height().coerceAtLeast(1)
+        val crop = Bitmap.createBitmap(src, rect.left, rect.top, rw, rh)
+        val out = crop.copy(Bitmap.Config.ARGB_8888, true)
+        crop.recycle()
+        val px = IntArray(rw * rh)
+        out.getPixels(px, 0, rw, 0, 0, rw, rh)
+        for (i in px.indices) {
+            val c = px[i]
+            val r = 255 - ((c ushr 16) and 0xFF)
+            val g = 255 - ((c ushr 8) and 0xFF)
+            val b = 255 - (c and 0xFF)
+            px[i] = (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+        }
+        out.setPixels(px, 0, rw, 0, 0, rw, rh)
         return out
     }
 
@@ -546,8 +810,9 @@ object OfflinePrivacyEngine {
     }
 
     private fun createPixelatedCopy(src: Bitmap, blockSize: Int): Bitmap {
-        val dw = max(6, src.width / blockSize)
-        val dh = max(6, src.height / blockSize)
+        val step = max(4, blockSize)
+        val dw = max(4, src.width / step)
+        val dh = max(4, src.height / step)
         val tiny = Bitmap.createScaledBitmap(src, dw, dh, false)
         val up = Bitmap.createScaledBitmap(tiny, src.width, src.height, false)
         tiny.recycle()

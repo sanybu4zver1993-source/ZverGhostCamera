@@ -190,7 +190,8 @@ internal fun CameraTopHudAndDrawer(
     onOpenPanicShred: () -> Unit,
     onDismissStatus: () -> Unit = {},
     pinSessionLockedWarning: Boolean = false,
-    onUnlockPinRequested: () -> Unit = {}
+    onUnlockPinRequested: () -> Unit = {},
+    onOpenObscuraPicker: () -> Unit = {}
 ) {
     val presetShort = when (compressionPreset) {
         ExifStripper.CompressionPreset.ULTRA_TINY -> "WebP"
@@ -300,7 +301,8 @@ internal fun CameraTopHudAndDrawer(
                 onOpenCamouflage = onOpenCamouflage,
                 onActivateStealth = onActivateStealth,
                 onOpenVikaSheet = onOpenVikaSheet,
-                onOpenPanicShred = onOpenPanicShred
+                onOpenPanicShred = onOpenPanicShred,
+                onOpenObscuraPicker = onOpenObscuraPicker
             )
         }
 
@@ -432,7 +434,8 @@ private fun TopOverflowMenuButton(
     onOpenCamouflage: () -> Unit,
     onActivateStealth: () -> Unit,
     onOpenVikaSheet: () -> Unit,
-    onOpenPanicShred: () -> Unit
+    onOpenPanicShred: () -> Unit,
+    onOpenObscuraPicker: () -> Unit = {}
 ) {
     Box(contentAlignment = Alignment.TopEnd) {
         IconButton(
@@ -620,7 +623,13 @@ private fun TopOverflowMenuButton(
             )
             HorizontalDivider(color = CyberBorder, thickness = 1.dp)
             DropdownMenuItem(
-                text = { Text("Лаборатория плат PCB", color = Color.White, fontFamily = FontFamily.Monospace, fontSize = 11.sp) },
+                text = { Text("Маска и пиксели (Фото/Видео)", color = NeonCyan, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 11.sp) },
+                leadingIcon = { Icon(Icons.Default.AutoFixHigh, contentDescription = null, tint = NeonCyan, modifier = Modifier.size(18.dp)) },
+                modifier = Modifier.testTag("top_menu_obscura_button"),
+                onClick = { onDismissMenu(); onOpenObscuraPicker() }
+            )
+            DropdownMenuItem(
+                text = { Text("Проверка плат и чипов", color = Color.White, fontFamily = FontFamily.Monospace, fontSize = 11.sp) },
                 leadingIcon = { Icon(Icons.Default.Memory, contentDescription = null, tint = NeonCyan, modifier = Modifier.size(18.dp)) },
                 onClick = { onDismissMenu(); onOpenPcbLab() }
             )
@@ -1975,21 +1984,21 @@ internal fun SentinelControlCard(
                     onClick = onToggleKnock
                 )
                 SentinelChip(
-                    label = "CLAHE Ночь",
+                    label = "Яркая ночь",
                     active = config.autoNightClaheEnabled,
                     accent = NeonCyan,
                     modifier = Modifier.testTag("sentinel_clahe_chip"),
                     onClick = onToggleClaheNight
                 )
                 SentinelChip(
-                    label = "2-Stage Кроп",
+                    label = "Крупный план",
                     active = config.twoStageFaceCropEnabled,
                     accent = CyberGreen,
                     modifier = Modifier.testTag("sentinel_crop_chip"),
                     onClick = onToggleTwoStageCrop
                 )
                 SentinelChip(
-                    label = if (!hasByokKey) "ИИ (нет ключа)" else "ИИ-триаж",
+                    label = if (!hasByokKey) "ИИ (нет ключа)" else "Умный разбор ИИ",
                     active = config.aiTriageEnabled && hasByokKey,
                     accent = NeonCyan,
                     modifier = Modifier.testTag("sentinel_ai_chip"),
@@ -2336,7 +2345,7 @@ internal fun CyberVisorControlCard(
                 }
                 VisorMode.EDGE_TRACE -> {
                     Text(
-                        text = "🔌 Sobel-дорожки ПП: ${telemetry.edgeTraceDensityPercent}% кадра (золото = пятаки, бирюза = трассы)",
+                        text = "🔌 Контуры плат: ${telemetry.edgeTraceDensityPercent}% кадра (золото = пятаки, бирюза = трассы)",
                         color = NeonCyan,
                         fontFamily = FontFamily.Monospace,
                         fontWeight = FontWeight.Bold,
