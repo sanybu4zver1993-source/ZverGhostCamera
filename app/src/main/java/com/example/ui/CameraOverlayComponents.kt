@@ -192,7 +192,7 @@ internal fun CameraViewportSurface(
                         ViewGroup.LayoutParams.MATCH_PARENT
                     )
                     scaleType = PreviewView.ScaleType.FILL_CENTER
-                    implementationMode = PreviewView.ImplementationMode.PERFORMANCE
+                    implementationMode = PreviewView.ImplementationMode.COMPATIBLE
                     attachedPreviewView = this
                     onPreviewViewReady(this)
                 }

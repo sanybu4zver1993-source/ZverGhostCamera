@@ -39,6 +39,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.util.Arrays
 
@@ -87,7 +88,8 @@ fun VikaAiSheet(
     val contextMemoryEnabled by ByokManager.contextMemoryEnabledFlow.collectAsState()
 
     val safeExternalBitmap = externalBitmap?.takeIf { !it.isRecycled }
-    val hasMediaSource = safeExternalBitmap != null || externalVideoFile != null || onCaptureTwoStageFrame != null || onCaptureLiveFrame != null
+    val hasMediaSource = safeExternalBitmap != null || externalVideoFile != null ||
+        onCaptureTwoStageFrame != null || onCaptureLiveFrame != null || onCaptureOfflineBitmap != null
     var frameMode by remember {
         mutableStateOf(if (hasMediaSource) AiFrameMode.SYMBIOSIS_CROP else AiFrameMode.TEXT_ONLY)
     }
@@ -122,9 +124,19 @@ fun VikaAiSheet(
         )
     }
     var isOnlineNow by remember { mutableStateOf(GeminiByokClient.isNetworkOnline(context)) }
+    var proxyProbeStatus by remember { mutableStateOf<GeminiByokClient.ProxyProbeResult?>(null) }
+    var lastCloudErrorBanner by remember { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(activeTab, isGenerating, hasKey) {
+    LaunchedEffect(activeTab, isGenerating, hasKey, transportConfig) {
         isOnlineNow = withContext(Dispatchers.IO) { GeminiByokClient.isNetworkOnline(context) }
+        proxyProbeStatus = if (transportConfig.mode != ByokManager.TransportMode.DIRECT_TLS) {
+            GeminiByokClient.probeSocks5Proxy(transportConfig, timeoutMs = 1500)
+        } else {
+            null
+        }
+        if (activeTab == VikaSheetTab.ANALYTICS) {
+            localSnap = withContext(Dispatchers.IO) { VaultAnalytics.captureSnapshot(context) }
+        }
     }
 
     LaunchedEffect(Unit) {
@@ -134,11 +146,15 @@ fun VikaAiSheet(
             val sb = ByokManager.isStrongBoxSupported(context)
             val orbot = ByokManager.hasOrbotInstalled(context)
             val online = GeminiByokClient.isNetworkOnline(context)
+            val probe = if (ByokManager.getTransportConfig(context).mode != ByokManager.TransportMode.DIRECT_TLS) {
+                GeminiByokClient.probeSocks5Proxy(ByokManager.getTransportConfig(context), timeoutMs = 1500)
+            } else null
             withContext(Dispatchers.Main) {
                 localSnap = snap
                 isStrongBoxSupported = sb
                 isOrbotInstalled = orbot
                 isOnlineNow = online
+                proxyProbeStatus = probe
             }
         }
     }
@@ -190,8 +206,11 @@ fun VikaAiSheet(
             val intent = LocalSymbiosisCvEngine.classifyOfflineIntent(userTask, systemOverride)
             val needFrameAnalysis = includeImage && !LocalSymbiosisCvEngine.isSystemKnowledgeIntent(intent)
             val activeExtBmp = externalBitmap?.takeIf { !it.isRecycled }
+            val stagedBmp = stagedPreview.bitmap?.takeIf { !it.isRecycled }
+            val stagedReport = stagedPreview.report?.takeIf { stagedPreview.mode != AiFrameMode.TEXT_ONLY }
 
             var videoReportOut: String? = null
+            var captureFailureReason: String? = null
             val report: LocalSymbiosisCvEngine.SymbiosisReport? = when {
                 !needFrameAnalysis -> null
                 externalVideoFile != null -> {
@@ -228,21 +247,65 @@ fun VikaAiSheet(
                     lead
                 }
                 precomputedReport != null -> precomputedReport
+                stagedReport != null -> stagedReport
                 activeExtBmp != null -> withContext(Dispatchers.Default) {
                     LocalSymbiosisCvEngine.analyzeSymbiosis(
                         bitmap = activeExtBmp,
                         includeForegroundCoverage = true
                     )
                 }
+                stagedBmp != null -> withContext(Dispatchers.Default) {
+                    LocalSymbiosisCvEngine.analyzeSymbiosis(
+                        bitmap = stagedBmp,
+                        includeForegroundCoverage = true
+                    )
+                }
                 onCaptureOfflineBitmap != null -> {
-                    capturedOfflineBmp = onCaptureOfflineBitmap.invoke()
-                    capturedOfflineBmp?.takeIf { !it.isRecycled }?.let { bmp ->
-                        withContext(Dispatchers.Default) {
-                            LocalSymbiosisCvEngine.analyzeSymbiosis(bitmap = bmp, includeForegroundCoverage = true)
+                    try {
+                        capturedOfflineBmp = withTimeoutOrNull(8_000L) {
+                            onCaptureOfflineBitmap.invoke()
                         }
+                        if (capturedOfflineBmp == null || capturedOfflineBmp?.isRecycled == true) {
+                            captureFailureReason = "Сенсор камеры не отдал кадр за 8 секунд. Сними фото кнопкой «📷 КАДР» или переключись на «💬 ТЕКСТ»."
+                            null
+                        } else {
+                            withContext(Dispatchers.Default) {
+                                LocalSymbiosisCvEngine.analyzeSymbiosis(
+                                    bitmap = capturedOfflineBmp!!,
+                                    includeForegroundCoverage = true
+                                )
+                            }
+                        }
+                    } catch (e: Throwable) {
+                        if (e is kotlinx.coroutines.CancellationException) throw e
+                        captureFailureReason = "Сбой захвата кадра: ${e.message ?: e.javaClass.simpleName}. Сними превью кнопкой «📷 КАДР»."
+                        null
                     }
                 }
-                else -> null
+                else -> {
+                    captureFailureReason = "Источник изображения не подключён. Сними кадр или переключись на «💬 ТЕКСТ»."
+                    null
+                }
+            }
+
+            if (needFrameAnalysis && videoReportOut == null && report == null) {
+                val msg = captureFailureReason
+                    ?: "Не удалось разобрать кадр локально. Нажми «📷 КАДР» и повтори «⚡ Малипусики Офлайн»."
+                ByokManager.addChatEntry(
+                    ByokManager.AiChatEntry(
+                        modelId = "6 нейросетей офлайн",
+                        userTask = userTask.ifBlank { "Анализ малипусиками" },
+                        replyText = msg,
+                        hadImage = false,
+                        latencyMs = System.currentTimeMillis() - t0,
+                        totalTokens = 0,
+                        isError = true,
+                        engineBadge = "⚡ НЕТ КАДРА"
+                    )
+                )
+                onStatusMessage("Нет кадра для локального разбора")
+                refreshTelemetryAsync()
+                return
             }
 
             val textOut = videoReportOut ?: withContext(Dispatchers.Default) {
@@ -593,6 +656,7 @@ fun VikaAiSheet(
                     )
 
                     res.onSuccess { ok ->
+                        lastCloudErrorBanner = null
                         ByokManager.addChatEntry(
                             ByokManager.AiChatEntry(
                                 modelId = ok.modelId,
@@ -606,32 +670,54 @@ fun VikaAiSheet(
                             )
                         )
                     }.onFailure { err ->
-                        val msg = err.message.orEmpty()
-                        if (GeminiByokClient.isQuotaOrNetworkFailure(msg)) {
+                        val rawMsg = err.message.orEmpty()
+                        val readableErr = formatCloudErrorForUserRu(
+                            rawMessage = rawMsg,
+                            modelId = selectedModel,
+                            transportConfig = transportConfig
+                        )
+                        lastCloudErrorBanner = readableErr
+                        ByokManager.addChatEntry(
+                            ByokManager.AiChatEntry(
+                                modelId = selectedModel,
+                                userTask = "$userTask$labelSuffix",
+                                replyText = readableErr,
+                                hadImage = imageBytes != null,
+                                latencyMs = 0L,
+                                totalTokens = 0,
+                                isError = true,
+                                engineBadge = "⚠️ ОШИБКА ОБЛАКА"
+                            )
+                        )
+                        if (GeminiByokClient.isQuotaOrNetworkFailure(rawMsg)) {
                             runOfflineSymbiosisFallback(
                                 userTask = userTask,
-                                fallbackReason = "Облако перегружено/недоступно: ${msg.take(45)}",
+                                fallbackReason = "Облако не ответило (${rawMsg.take(60)})",
                                 includeImage = includeImage,
-                                precomputedReport = cachedLocalReport,
+                                precomputedReport = cachedLocalReport ?: stagedPreview.report,
                                 precomputedVideoSummary = cachedVideoSummary,
                                 systemOverride = systemOverride
                             )
                             return@launch
-                        } else {
-                            ByokManager.addChatEntry(
-                                ByokManager.AiChatEntry(
-                                    modelId = selectedModel,
-                                    userTask = "$userTask$labelSuffix",
-                                    replyText = "Облом: $msg",
-                                    hadImage = imageBytes != null,
-                                    latencyMs = 0L,
-                                    totalTokens = 0,
-                                    isError = true,
-                                    engineBadge = "ОШИБКА"
-                                )
-                            )
                         }
                     }
+                    refreshTelemetryAsync()
+                } catch (t: Throwable) {
+                    if (t is kotlinx.coroutines.CancellationException) throw t
+                    val errText = "Сбой подготовки запроса: ${t.message ?: t.javaClass.simpleName}"
+                    lastCloudErrorBanner = errText
+                    ByokManager.addChatEntry(
+                        ByokManager.AiChatEntry(
+                            modelId = selectedModel,
+                            userTask = userTask,
+                            replyText = errText,
+                            hadImage = false,
+                            latencyMs = 0L,
+                            totalTokens = 0,
+                            isError = true,
+                            engineBadge = "⚠️ СБОЙ ЗАПРОСА"
+                        )
+                    )
                     refreshTelemetryAsync()
                 } finally {
                     Arrays.fill(keyChars, '0')
@@ -748,13 +834,21 @@ fun VikaAiSheet(
                             )
                         }
                         Spacer(modifier = Modifier.height(2.dp))
+                        val transportStatusLabel = when {
+                            transportConfig.mode == ByokManager.TransportMode.DIRECT_TLS -> transportConfig.describeShort()
+                            proxyProbeStatus?.socks5HandshakeOk == true -> "${transportConfig.describeShort()} • Тор ВКЛ ✅"
+                            proxyProbeStatus != null -> "${transportConfig.describeShort()} • ПРОКСИ ВЫКЛ ❌"
+                            else -> transportConfig.describeShort()
+                        }
                         Text(
-                            text = if (hasKey) "МОДЕЛЬ: $selectedModel • ${transportConfig.describeShort()}" else "КЛЮЧ НЕ ЗАДАН (${transportConfig.describeShort()})",
-                            color = if (hasKey) CyberCyan else CyberAmber,
+                            text = if (hasKey) "МОДЕЛЬ: $selectedModel • $transportStatusLabel" else "КЛЮЧ НЕ ЗАДАН ($transportStatusLabel)",
+                            color = when {
+                                transportConfig.mode != ByokManager.TransportMode.DIRECT_TLS && proxyProbeStatus?.socks5HandshakeOk == false -> CyberRed
+                                hasKey -> CyberCyan
+                                else -> CyberAmber
+                            },
                             fontFamily = FontFamily.Monospace,
-                            fontSize = 10.sp,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
+                            fontSize = 10.sp
                         )
                     }
 
@@ -833,6 +927,8 @@ fun VikaAiSheet(
                             isCapturingPreview = isCapturingPreview,
                             isGenerating = isGenerating,
                             chatFeed = chatFeed,
+                            lastCloudErrorBanner = lastCloudErrorBanner,
+                            onDismissCloudErrorBanner = { lastCloudErrorBanner = null },
                             taskInput = taskInput,
                             onTaskInputChange = { taskInput = it },
                             onClearStagedPreview = { clearStagedPreview() },
@@ -857,6 +953,7 @@ fun VikaAiSheet(
                             selectedModel = selectedModel,
                             discoveredModelsCount = discoveredModels.size,
                             aiStats = aiStats,
+                            httpLogs = httpLogs,
                             hasKey = hasKey,
                             isOnlineNow = isOnlineNow,
                             isGenerating = isGenerating,
@@ -899,6 +996,7 @@ fun VikaAiSheet(
                             hasKey = hasKey,
                             isStrongBoxSupported = isStrongBoxSupported,
                             isOrbotInstalled = isOrbotInstalled,
+                            proxyProbeStatus = proxyProbeStatus,
                             contextMemoryEnabled = contextMemoryEnabled,
                             selectedModel = selectedModel,
                             discoveredModels = discoveredModels,
@@ -922,6 +1020,33 @@ fun VikaAiSheet(
                 }
             }
         }
+    }
+}
+
+internal fun formatCloudErrorForUserRu(
+    rawMessage: String,
+    modelId: String,
+    transportConfig: ByokManager.ProxyTransportConfig
+): String {
+    val low = rawMessage.lowercase()
+    return when {
+        low.contains("429") || low.contains("quota") || low.contains("resource_exhausted") || low.contains("rate limit") ->
+            "Облачная модель «$modelId» исчерпала лимит запросов (код 429). Подожди минуту, переключи модель во вкладке «🔑 Ключи» (например на flash) или пользуйся кнопкой «⚡ Малипусики Офлайн».\nДетали API: $rawMessage"
+        low.contains("401") || low.contains("403") ->
+            "Ключ не принят или нет доступа к модели «$modelId» (код 401/403). Проверь ключ и список доступных моделей во вкладке «🔑 Ключи».\nДетали API: $rawMessage"
+        low.contains("404") ->
+            "Модель «$modelId» не найдена (код 404). Обнови список моделей во вкладке «🔑 Ключи» и выбери актуальную модель.\nДетали API: $rawMessage"
+        low.contains("500") || low.contains("502") || low.contains("503") || low.contains("504") || low.contains("overloaded") || low.contains("high demand") ->
+            "Серверы Google для «$modelId» временно перегружены (код 5xx). Повтори чуть позже или выбери другую модель.\nДетали: $rawMessage"
+        transportConfig.mode != ByokManager.TransportMode.DIRECT_TLS &&
+            (low.contains("connect") || low.contains("socks") || low.contains("refused") || low.contains("socket") || low.contains("timeout")) ->
+            "Не удалось подключиться через прокси ${transportConfig.host}:${transportConfig.port}. Проверь, запущен ли Orbot / Тор или выбери «Прямой TLS» во вкладке «🔑 Ключи».\nДетали: $rawMessage"
+        low.contains("timeout") || low.contains("таймаут") ->
+            "Превышено время ожидания ответа от облака для «$modelId» (таймаут сети). Проверь интернет/VPN или нажми «⚡ Малипусики Офлайн»."
+        low.contains("unable to resolve") || low.contains("dns") || low.contains("network") ->
+            "Нет связи с сервером (DNS или интернет не отвечает). Проверь Wi-Fi/мобильную сеть, VPN или NextDNS.\nДетали: $rawMessage"
+        else ->
+            "Облако не смогло разобрать запрос ($modelId): ${rawMessage.ifBlank { "неизвестная ошибка сети" }}"
     }
 }
 

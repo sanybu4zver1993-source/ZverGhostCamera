@@ -95,6 +95,8 @@ internal fun ColumnScope.VikaTasksTabContent(
     isCapturingPreview: Boolean,
     isGenerating: Boolean,
     chatFeed: List<ByokManager.AiChatEntry>,
+    lastCloudErrorBanner: String?,
+    onDismissCloudErrorBanner: () -> Unit,
     taskInput: String,
     onTaskInputChange: (String) -> Unit,
     onClearStagedPreview: () -> Unit,
@@ -214,11 +216,39 @@ internal fun ColumnScope.VikaTasksTabContent(
 
     Spacer(modifier = Modifier.height(6.dp))
 
+    if (!lastCloudErrorBanner.isNullOrBlank()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(TabRed.copy(alpha = 0.14f), RoundedCornerShape(10.dp))
+                .border(1.dp, TabRed.copy(alpha = 0.7f), RoundedCornerShape(10.dp))
+                .padding(horizontal = 10.dp, vertical = 6.dp)
+                .testTag("vika_cloud_error_banner"),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                text = "⚠️ $lastCloudErrorBanner",
+                color = TabRed,
+                fontSize = 10.sp,
+                lineHeight = 13.sp,
+                modifier = Modifier.weight(1f)
+            )
+            IconButton(
+                onClick = onDismissCloudErrorBanner,
+                modifier = Modifier.size(36.dp)
+            ) {
+                Icon(Icons.Default.Close, contentDescription = "Скрыть ошибку", tint = TabRed, modifier = Modifier.size(16.dp))
+            }
+        }
+        Spacer(modifier = Modifier.height(6.dp))
+    }
+
     LazyColumn(
         state = chatListState,
         modifier = Modifier
             .weight(1f)
-            .heightIn(min = 140.dp)
+            .heightIn(min = 72.dp)
             .fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
@@ -255,14 +285,14 @@ internal fun ColumnScope.VikaTasksTabContent(
                     Spacer(modifier = Modifier.height(6.dp))
                     val hintText = if (externalVideoFile != null) {
                         "Режим разбора видео:\n" +
-                            "• «🎬 ВИДЕО (≤2м / 5к)» -> достаёт до 5 ключевых кадров по всему ролику (0-EXIF WebP)\n" +
-                            "• «🎯 +КРОП» -> добавляет крупный кроп цели на самом резком кадре\n" +
+                            "• «🎬 ВИДЕО (≤2м / 5к)» -> достаёт до 5 ключевых кадров по всему ролику (очищены от скрытых меток)\n" +
+                            "• «🎯 +КРОП» -> добавляет крупный фрагмент цели на самом чётком кадре\n" +
                             "• «💬 ТЕКСТ» -> ответ только по вопросу без передачи видеокадров\n" +
                             "• Нет сети или сдох лимит -> авто-подхват 6 локальных малипусиков по всем таймкодам!"
                     } else {
                         "Выбери режим сверху:\n" +
                             "• «🖼️ ВСЯ» -> чистый полный кадр только в облако\n" +
-                            "• «🎯 +КРОП» -> локальный поиск цели (кроп + теги) + облако\n" +
+                            "• «🎯 +КРОП» -> локальный поиск цели (крупный вырез + теги) + облако\n" +
                             "• «✂️ БЕЗ ФОНА» -> размывает фон на устройстве перед отправкой\n" +
                             "• Нет сети или сдох лимит -> авто-подхват 6 локальных малипусиков!"
                     }
@@ -390,41 +420,68 @@ private fun VikaPhotoModeSelectorRow(
     frameMode: AiFrameMode,
     onFrameModeChange: (AiFrameMode) -> Unit
 ) {
-    FlowRow(
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("vika_photo_modes_flow"),
-        horizontalArrangement = Arrangement.spacedBy(5.dp),
-        verticalArrangement = Arrangement.spacedBy(5.dp)
-    ) {
-        listOf(
-            Triple(AiFrameMode.FULL_ONLY, "🖼️ ВСЯ", TabGreen),
-            Triple(AiFrameMode.SYMBIOSIS_CROP, "🎯 +КРОП", TabAmber),
-            Triple(AiFrameMode.BG_ISOLATE, "✂️ БЕЗ ФОНА", TabCyan),
-            Triple(AiFrameMode.TEXT_ONLY, "💬 ТЕКСТ", Color.White)
-        ).forEach { (m, label, accent) ->
-            val sel = frameMode == m
-            Box(
-                modifier = Modifier
-                    .height(38.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(if (sel) accent.copy(alpha = 0.22f) else TabCard)
-                    .border(1.dp, if (sel) accent else TabBorder, RoundedCornerShape(8.dp))
-                    .clickable { onFrameModeChange(m) }
-                    .padding(horizontal = 10.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = label,
-                    color = if (sel) accent else TabMuted,
-                    fontFamily = FontFamily.Monospace,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 9.sp,
-                    maxLines = 1,
-                    softWrap = false
-                )
+    Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        FlowRow(
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("vika_photo_modes_flow"),
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            listOf(
+                Triple(AiFrameMode.FULL_ONLY, "🖼️ ВСЯ", TabGreen),
+                Triple(AiFrameMode.SYMBIOSIS_CROP, "🎯 +КРОП", TabAmber),
+                Triple(AiFrameMode.BG_ISOLATE, "✂️ БЕЗ ФОНА", TabCyan),
+                Triple(AiFrameMode.TEXT_ONLY, "💬 ТЕКСТ", Color.White)
+            ).forEach { (m, label, accent) ->
+                val sel = frameMode == m
+                Box(
+                    modifier = Modifier
+                        .height(38.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(if (sel) accent.copy(alpha = 0.28f) else TabCard)
+                        .border(if (sel) 1.5.dp else 1.dp, if (sel) accent else TabBorder, RoundedCornerShape(8.dp))
+                        .clickable { onFrameModeChange(m) }
+                        .padding(horizontal = 10.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        if (sel) {
+                            Box(
+                                modifier = Modifier
+                                    .size(6.dp)
+                                    .clip(RoundedCornerShape(3.dp))
+                                    .background(accent)
+                            )
+                        }
+                        Text(
+                            text = label,
+                            color = if (sel) accent else TabMuted,
+                            fontFamily = FontFamily.SansSerif,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 10.sp,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                }
             }
         }
+        val activeHint = when (frameMode) {
+            AiFrameMode.FULL_ONLY -> "Сейчас: весь кадр целиком без лишней обрезки (только в облако)."
+            AiFrameMode.SYMBIOSIS_CROP -> "Сейчас: выделение цели крупным планом + теги сцены + облако."
+            AiFrameMode.BG_ISOLATE -> "Сейчас: размывает фон вокруг человека прямо на телефоне перед отправкой."
+            AiFrameMode.TEXT_ONLY -> "Сейчас: только текстовый вопрос, картинка с камеры не передаётся."
+        }
+        Text(
+            text = activeHint,
+            color = TabMuted,
+            fontSize = 9.sp,
+            lineHeight = 12.sp
+        )
     }
 }
 
@@ -650,6 +707,7 @@ internal fun ColumnScope.VikaAnalyticsTabContent(
     selectedModel: String,
     discoveredModelsCount: Int,
     aiStats: ByokManager.AiSessionStats,
+    httpLogs: List<ByokManager.SanitizedHttpLog>,
     hasKey: Boolean,
     isOnlineNow: Boolean,
     isGenerating: Boolean,
@@ -741,6 +799,39 @@ internal fun ColumnScope.VikaAnalyticsTabContent(
             Text("• Токены: ${aiStats.totalTokens} (вход ${aiStats.totalPromptTokens} + выход ${aiStats.totalOutputTokens})", color = TabCyan, fontSize = 11.sp)
             Text("• Последний отклик сети: ${aiStats.lastLatencyMs} мс", color = TabMuted, fontSize = 11.sp)
 
+            val recentErrors = remember(httpLogs) {
+                httpLogs.filter { it.httpCode !in 200..299 }.take(4)
+            }
+            if (recentErrors.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(8.dp))
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(TabRed.copy(alpha = 0.12f), RoundedCornerShape(8.dp))
+                        .border(1.dp, TabRed.copy(alpha = 0.5f), RoundedCornerShape(8.dp))
+                        .padding(8.dp)
+                        .testTag("vika_analytics_errors_card"),
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    Text(
+                        "⚠️ ПОСЛЕДНИЕ ОШИБКИ СЕТИ (${recentErrors.size}):",
+                        color = TabRed,
+                        fontFamily = FontFamily.SansSerif,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 10.sp
+                    )
+                    recentErrors.forEach { l ->
+                        val ts = SimpleDateFormat("HH:mm:ss", Locale.US).format(Date(l.timestampMs))
+                        Text(
+                            text = "[$ts] Код ${l.httpCode} (${l.latencyMs} мс): ${l.detail}",
+                            color = Color.White,
+                            fontSize = 10.sp,
+                            lineHeight = 13.sp
+                        )
+                    }
+                }
+            }
+
             Spacer(modifier = Modifier.height(10.dp))
             Button(
                 onClick = onAnalyzeStatsClick,
@@ -768,6 +859,7 @@ internal fun ColumnScope.VikaKeysModelsTabContent(
     hasKey: Boolean,
     isStrongBoxSupported: Boolean,
     isOrbotInstalled: Boolean,
+    proxyProbeStatus: GeminiByokClient.ProxyProbeResult?,
     contextMemoryEnabled: Boolean,
     selectedModel: String,
     discoveredModels: List<ByokManager.DiscoveredModel>,
@@ -995,7 +1087,8 @@ internal fun ColumnScope.VikaKeysModelsTabContent(
                         fontSize = 10.sp
                     )
                 }
-                proxyProbeResult?.let { pr ->
+                val activeProbe = proxyProbeResult ?: proxyProbeStatus
+                activeProbe?.let { pr ->
                     Text(
                         text = pr.detailRu,
                         color = if (pr.socks5HandshakeOk) TabGreen else TabRed,
@@ -1111,12 +1204,14 @@ internal fun ColumnScope.VikaKeysModelsTabContent(
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 11.sp
                             )
+                            val bananaNote = if (m.displayName.contains("banana", ignoreCase = true)) {
+                                " (название от Google, рабочая модель: ${m.id})"
+                            } else ""
                             Text(
-                                text = "${m.displayName} • вход:${m.inputTokenLimit / 1000}К / выход:${m.outputTokenLimit / 1000}К",
+                                text = "${m.displayName}$bananaNote • вход: ${m.inputTokenLimit / 1000}К / выход: ${m.outputTokenLimit / 1000}К",
                                 color = TabMuted,
                                 fontSize = 9.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                lineHeight = 12.sp
                             )
                         }
                         if (isCur) {

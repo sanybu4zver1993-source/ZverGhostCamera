@@ -249,7 +249,7 @@ fun GhostSettingsDialog(
                             Spacer(modifier = Modifier.height(10.dp))
                             Text("1Б. КАЧЕСТВО ФОТО, УМНЫЙ ЗУМ И ЗЕБРА (PRO)", color = NeonCyan, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 11.sp)
                             Text(
-                                "Локальная доводка кадра в ОЗУ (LUT + резкость без переусиления шума) и теле-улучшение при зуме 2x..10x.",
+                                "Доводка цвета и резкости в памяти без лишнего шума + улучшение чёткости при приближении от 2x до 10x.",
                                 color = CyberMuted,
                                 fontSize = 10.sp,
                                 modifier = Modifier.padding(vertical = 3.dp)
@@ -432,26 +432,37 @@ fun GhostSettingsDialog(
                                     .background(CyberSurface, RoundedCornerShape(6.dp))
                                     .border(1.dp, CyberBorder, RoundedCornerShape(6.dp))
                                     .padding(horizontal = 8.dp, vertical = 6.dp)
-                                    .testTag("settings_hygiene_badge")
+                                    .testTag("settings_hygiene_badge"),
+                                verticalArrangement = Arrangement.spacedBy(3.dp)
                             ) {
                                 Text(
                                     text = "🛡️ Состояние системы: ${hygieneSurface.eolShield.summaryRu}",
                                     color = if (hygieneSurface.eolShield.isEolOrOver365d) CyberRed else NeonCyan,
-                                    fontFamily = FontFamily.Monospace,
+                                    fontFamily = FontFamily.SansSerif,
                                     fontWeight = FontWeight.Bold,
-                                    fontSize = 9.5.sp
+                                    fontSize = 10.sp,
+                                    lineHeight = 13.sp
                                 )
                                 Text(
-                                    text = "${hygieneSurface.webViewHygiene.summaryRu} • ${hygieneSurface.shizukuAudit.summaryRu}",
+                                    text = "• ${hygieneSurface.webViewHygiene.summaryRu}",
                                     color = CyberMuted,
-                                    fontFamily = FontFamily.Monospace,
-                                    fontSize = 9.sp
+                                    fontFamily = FontFamily.SansSerif,
+                                    fontSize = 9.5.sp,
+                                    lineHeight = 12.sp
                                 )
                                 Text(
-                                    text = "Стелс-щит: ${stealthGuardStatus.lastActionSummary}",
+                                    text = "• ${hygieneSurface.shizukuAudit.summaryRu}",
                                     color = CyberMuted,
-                                    fontFamily = FontFamily.Monospace,
-                                    fontSize = 9.sp
+                                    fontFamily = FontFamily.SansSerif,
+                                    fontSize = 9.5.sp,
+                                    lineHeight = 12.sp
+                                )
+                                Text(
+                                    text = "• Стелс-щит: ${stealthGuardStatus.lastActionSummary}",
+                                    color = CyberMuted,
+                                    fontFamily = FontFamily.SansSerif,
+                                    fontSize = 9.5.sp,
+                                    lineHeight = 12.sp
                                 )
                             }
                             SecurityToggleRow(
@@ -697,7 +708,7 @@ fun GhostSettingsDialog(
                             Text("$teeLabel • $duressState", color = CyberMuted, fontFamily = FontFamily.Monospace, fontSize = 9.sp)
 
                             Spacer(modifier = Modifier.height(10.dp))
-                            Text("5. ДИАГНОСТИКА CAMERA2 / HAL (ФАКТИЧЕСКАЯ)", color = NeonCyan, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                            Text("5. ДИАГНОСТИКА МОДУЛЯ КАМЕРЫ", color = NeonCyan, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 11.sp)
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -717,12 +728,12 @@ fun GhostSettingsDialog(
                                 OutlinedButton(
                                     onClick = {
                                         SecureClipboard.copySensitive(context, "Zver Camera2 Diagnostics", cameraDiagReport)
-                                        onStatusMessage("ОТЧЁТ CAMERA2 СКОПИРОВАН (45с)")
+                                        onStatusMessage("ОТЧЁТ КАМЕРЫ СКОПИРОВАН (45с)")
                                     },
                                     shape = RoundedCornerShape(6.dp),
                                     modifier = Modifier.height(40.dp).testTag("copy_camera_diag_button")
                                 ) {
-                                    Text("КОПИРОВАТЬ ОТЧЁТ HAL", color = CyberGreen, fontFamily = FontFamily.Monospace, fontSize = 10.sp)
+                                    Text("КОПИРОВАТЬ ОТЧЁТ КАМЕРЫ", color = CyberGreen, fontFamily = FontFamily.Monospace, fontSize = 10.sp)
                                 }
                             }
 
@@ -736,18 +747,36 @@ fun GhostSettingsDialog(
                                         .padding(8.dp)
                                 ) {
                                     Text("ПОСЛЕДНИЙ ОФФЛАЙН-КРАШ (ЛОГ):", color = CyberRed, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 10.sp)
-                                    Spacer(modifier = Modifier.height(4.dp))
+                                    Text(
+                                        "Если приложение аварийно закрылось в прошлой сессии, здесь записана причина сбоя. Её можно скопировать и очистить.",
+                                        color = CyberMuted,
+                                        fontSize = 9.5.sp,
+                                        lineHeight = 12.sp,
+                                        modifier = Modifier.padding(top = 2.dp, bottom = 4.dp)
+                                    )
                                     Text(crashText, color = Color.White, fontFamily = FontFamily.Monospace, fontSize = 9.sp, lineHeight = 13.sp)
                                     Spacer(modifier = Modifier.height(6.dp))
-                                    OutlinedButton(
-                                        onClick = {
-                                            ZverPrefs.clearLastCrashBreadcrumb(context)
-                                            lastCrashBreadcrumb = null
-                                        },
-                                        shape = RoundedCornerShape(6.dp),
-                                        modifier = Modifier.height(36.dp).testTag("clear_crash_breadcrumb_button")
-                                    ) {
-                                        Text("ОЧИСТИТЬ ЛОГ", color = CyberRed, fontFamily = FontFamily.Monospace, fontSize = 10.sp)
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        OutlinedButton(
+                                            onClick = {
+                                                SecureClipboard.copySensitive(context, "Zver Crash Log", crashText)
+                                                onStatusMessage("ЛОГ СБОЯ СКОПИРОВАН (45с)")
+                                            },
+                                            shape = RoundedCornerShape(6.dp),
+                                            modifier = Modifier.height(36.dp).testTag("copy_crash_breadcrumb_button")
+                                        ) {
+                                            Text("📋 КОПИРОВАТЬ ЛОГ", color = NeonCyan, fontFamily = FontFamily.Monospace, fontSize = 10.sp)
+                                        }
+                                        OutlinedButton(
+                                            onClick = {
+                                                ZverPrefs.clearLastCrashBreadcrumb(context)
+                                                lastCrashBreadcrumb = null
+                                            },
+                                            shape = RoundedCornerShape(6.dp),
+                                            modifier = Modifier.height(36.dp).testTag("clear_crash_breadcrumb_button")
+                                        ) {
+                                            Text("ОЧИСТИТЬ ЛОГ", color = CyberRed, fontFamily = FontFamily.Monospace, fontSize = 10.sp)
+                                        }
                                     }
                                 }
                             }
@@ -779,9 +808,9 @@ fun GhostSettingsDialog(
                             Spacer(modifier = Modifier.height(10.dp))
 
                             // Section 1: API Key & Encrypted Channel
-                            Text("1. КЛЮЧ API GEMINI (BYOK)", color = CyberGreen, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                            Text("1. СВОЙ КЛЮЧ ДОСТУПА К НЕЙРОСЕТИ", color = CyberGreen, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 12.sp)
                             Text(
-                                "Канал: ${transportConfig.describeShort()} (TLS 1.3/1.2). Ключ шифруется в ${if (strongBoxCapable) "StrongBox" else "Hardware TEE"} KeyStore.",
+                                "Канал: ${transportConfig.describeShort()} (шифрованный). Ключ хранится в защищённом модуле (${if (strongBoxCapable) "аппаратный чип" else "защищённая среда"}).",
                                 color = CyberMuted,
                                 fontSize = 10.sp,
                                 modifier = Modifier.padding(vertical = 4.dp)
@@ -891,9 +920,9 @@ fun GhostSettingsDialog(
                             Spacer(modifier = Modifier.height(12.dp))
 
                             // Section 3: Prompt & Personality Presets
-                            Text("3. СИСТЕМНЫЙ ПРОМПТ ВИКИ", color = CyberGreen, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                            Text("3. ХАРАКТЕР И ЗАДАЧА ДЛЯ ВИКИ", color = CyberGreen, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 12.sp)
                             Text(
-                                "Дефолтный промпт настроен без воды, без выдумок и с юмором/матюками:",
+                                "Базовая настройка — по делу, без воды, без выдумок и с фирменным юмором:",
                                 color = CyberMuted,
                                 fontSize = 10.sp,
                                 modifier = Modifier.padding(bottom = 6.dp)
@@ -908,9 +937,9 @@ fun GhostSettingsDialog(
                                 listOf(
                                     "Вика База" to ByokManager.DEFAULT_PROMPT,
                                     "Дозор" to ByokManager.PROMPT_SENTINEL,
-                                    "OSINT-разведка" to ByokManager.PROMPT_OSINT,
-                                    "OCR Документов" to ByokManager.PROMPT_OCR,
-                                    "Форензик" to ByokManager.PROMPT_FORENSIC,
+                                    "Поиск утечек" to ByokManager.PROMPT_OSINT,
+                                    "Чтение текста" to ByokManager.PROMPT_OCR,
+                                    "Резкость и свет" to ByokManager.PROMPT_FORENSIC,
                                     "Аналитик" to ByokManager.PROMPT_ANALYTICS
                                 ).forEach { (title, text) ->
                                     Text(
@@ -925,7 +954,7 @@ fun GhostSettingsDialog(
                                             .border(1.dp, NeonCyan.copy(alpha = 0.5f), RoundedCornerShape(4.dp))
                                             .clickable {
                                                 ByokManager.saveCustomPrompt(context, text)
-                                                onStatusMessage("ПРОМПТ: $title")
+                                                onStatusMessage("ИНСТРУКЦИЯ: $title")
                                             }
                                             .padding(horizontal = 8.dp, vertical = 6.dp)
                                     )
@@ -939,7 +968,7 @@ fun GhostSettingsDialog(
                                 onValueChange = {
                                     ByokManager.saveCustomPrompt(context, it)
                                 },
-                                label = { Text("Текст системного промпта", fontSize = 11.sp) },
+                                label = { Text("Текст инструкции для нейросети", fontSize = 11.sp) },
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(130.dp),
@@ -958,21 +987,21 @@ fun GhostSettingsDialog(
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Text("4. HTTP-ЖУРНАЛ (${httpLogs.size}, БЕЗ КЛЮЧЕЙ)", color = NeonCyan, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 10.sp)
+                                    Text("4. СЕТЕВОЙ ЖУРНАЛ (${httpLogs.size}, БЕЗ КЛЮЧЕЙ)", color = NeonCyan, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 10.sp)
                                     TextButton(onClick = {
                                         val txt = httpLogs.joinToString("\n") { l ->
                                             val ts = SimpleDateFormat("HH:mm:ss", Locale.US).format(Date(l.timestampMs))
-                                            "[$ts] ${l.method} ${l.endpoint} -> HTTP ${l.httpCode} (${l.latencyMs}ms): ${l.detail}"
+                                            "[$ts] ${l.method} ${l.endpoint} -> Код ${l.httpCode} (${l.latencyMs}мс): ${l.detail}"
                                         }
-                                        SecureClipboard.copySensitive(context, "Zver HTTP Logs", txt)
-                                        onStatusMessage("HTTP-ЖУРНАЛ СКОПИРОВАН (45с)")
+                                        SecureClipboard.copySensitive(context, "Zver Network Logs", txt)
+                                        onStatusMessage("СЕТЕВОЙ ЖУРНАЛ СКОПИРОВАН (45с)")
                                     }) {
                                         Text("КОПИРОВАТЬ", color = CyberGreen, fontFamily = FontFamily.Monospace, fontSize = 9.sp)
                                     }
                                 }
                                 httpLogs.take(5).forEach { l ->
                                     Text(
-                                        text = "HTTP ${l.httpCode} • ${l.endpoint}: ${l.detail}",
+                                        text = "Код ${l.httpCode} • ${l.endpoint}: ${l.detail}",
                                         color = if (l.httpCode in 200..299) CyberGreen else CyberRed,
                                         fontFamily = FontFamily.Monospace,
                                         fontSize = 9.sp
@@ -1065,9 +1094,9 @@ fun GhostSettingsDialog(
                         }
 
                         SettingsTab.TERMUX_AUTOMATION -> {
-                            Text("СИМБИОЗ: TERMUX, SHIZUKU, ORBOT И MACRODROID", color = CyberGreen, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                            Text("УПРАВЛЕНИЕ ИЗ TERMUX, SHIZUKU, ORBOT И MACRODROID", color = CyberGreen, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 12.sp)
                             Text(
-                                "Прямая связь на уровне Android без root. Zver Camera принимает deep-link zver:// (singleTop) и широковещательные интенты.",
+                                "Связь с другими программами без root-прав. Камера принимает короткие ссылки zver:// и прямые сигналы от скриптов в Termux и MacroDroid.",
                                 color = CyberMuted,
                                 fontSize = 10.sp,
                                 modifier = Modifier.padding(vertical = 4.dp)
@@ -1075,7 +1104,7 @@ fun GhostSettingsDialog(
 
                             val eco = remember { com.example.assist.AutomationRouter.inspectEcosystem(context) }
 
-                            Text("СТАТУС ПОДКЛЮЧЕНИЯ В СИСТЕМЕ:", color = NeonCyan, fontFamily = FontFamily.Monospace, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                            Text("СТАТУС ПРОГРАММ НА ТЕЛЕФОНЕ:", color = NeonCyan, fontFamily = FontFamily.Monospace, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                             Spacer(modifier = Modifier.height(4.dp))
 
                             FlowRow(
@@ -1104,7 +1133,7 @@ fun GhostSettingsDialog(
 
                             Spacer(modifier = Modifier.height(10.dp))
 
-                            Text("КОМАНДЫ DEEP-LINK URI (БЕЗ ДУБЛЕЙ ОКНА):", color = CyberGreen, fontFamily = FontFamily.Monospace, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            Text("ГОТОВЫЕ КОМАНДЫ ДЛЯ TERMUX И СКРИПТОВ:", color = CyberGreen, fontFamily = FontFamily.Monospace, fontSize = 11.sp, fontWeight = FontWeight.Bold)
 
                             AutomationCommandCard(
                                 label = "Сделать фото с текущей сцены (Termux / ADB):",
@@ -1116,47 +1145,50 @@ fun GhostSettingsDialog(
                             )
 
                             AutomationCommandCard(
-                                label = "Поставить / снять Дозор (Sentinel) удалённо:",
+                                label = "Поставить / снять Дозор (охрану) удалённо:",
                                 cmd = "am start -d \"zver://sentinel?arm=1\"",
                                 onCopy = {
                                     SecureClipboard.copySensitive(context, "Zver Sentinel URI", "am start -d \"zver://sentinel?arm=1\"")
-                                    onStatusMessage("СКОПИРОВАН ДОЗОР URI (45с)")
+                                    onStatusMessage("КОМАНДА ДОЗОРА СКОПИРОВАНА (45с)")
                                 }
                             )
 
                             AutomationCommandCard(
-                                label = "Переключить режим (PHOTO|VIDEO|NIGHT|VISOR|SENTINEL|DOCUMENTS):",
+                                label = "Переключить режим (Фото | Видео | Ночь | Визор | Дозор | Документы):",
                                 cmd = "am start -d \"zver://mode?name=NIGHT\"",
                                 onCopy = {
                                     SecureClipboard.copySensitive(context, "Zver Mode URI", "am start -d \"zver://mode?name=NIGHT\"")
-                                    onStatusMessage("СКОПИРОВАН MODE URI (45с)")
+                                    onStatusMessage("КОМАНДА РЕЖИМА СКОПИРОВАНА (45с)")
                                 }
                             )
 
                             AutomationCommandCard(
-                                label = "Включить RAM-Only (0 записей на диск) / Экстренная блокировка:",
+                                label = "Режим только в памяти (без диска) / Экстренный замок:",
                                 cmd = "am start -d \"zver://ram?on=1\"  # или zver://lock",
                                 onCopy = {
                                     SecureClipboard.copySensitive(context, "Zver RAM URI", "am start -d \"zver://ram?on=1\"")
-                                    onStatusMessage("СКОПИРОВАН RAM-ONLY URI (45с)")
+                                    onStatusMessage("КОМАНДА ПАМЯТИ СКОПИРОВАНА (45с)")
                                 }
                             )
 
+                            val pkgName = context.packageName
+                            val armBroadcastCmd = "am broadcast -p $pkgName -a com.example.camera.ARM_SENTINEL --ez armed true"
                             AutomationCommandCard(
-                                label = "Broadcast-интенты (MacroDroid / Tasker / Termux):",
-                                cmd = "am broadcast -a com.example.camera.ARM_SENTINEL --ez armed true",
+                                label = "Фоновый сигнал охраны для скриптов (MacroDroid / Tasker / Termux):",
+                                cmd = armBroadcastCmd,
                                 onCopy = {
-                                    SecureClipboard.copySensitive(context, "Zver Broadcast Intent", "am broadcast -a com.example.camera.ARM_SENTINEL --ez armed true")
-                                    onStatusMessage("СКОПИРОВАН INTENT (45с)")
+                                    SecureClipboard.copySensitive(context, "Zver Broadcast Intent", armBroadcastCmd)
+                                    onStatusMessage("КОМАНДА СИГНАЛА СКОПИРОВАНА (45с)")
                                 }
                             )
 
+                            val torchBroadcastCmd = "am broadcast -p $pkgName -a com.example.camera.TOGGLE_TORCH"
                             AutomationCommandCard(
-                                label = "Фонарик / Захват кадра через broadcast:",
-                                cmd = "am broadcast -a com.example.camera.TOGGLE_TORCH",
+                                label = "Фонарик / Захват кадра фоновой командой:",
+                                cmd = torchBroadcastCmd,
                                 onCopy = {
-                                    SecureClipboard.copySensitive(context, "Zver Torch Intent", "am broadcast -a com.example.camera.TOGGLE_TORCH")
-                                    onStatusMessage("СКОПИРОВАН INTENT ФОНАРИКА (45с)")
+                                    SecureClipboard.copySensitive(context, "Zver Torch Intent", torchBroadcastCmd)
+                                    onStatusMessage("КОМАНДА ФОНАРИКА СКОПИРОВАНА (45с)")
                                 }
                             )
 
@@ -1168,23 +1200,29 @@ fun GhostSettingsDialog(
                             ) {
                                 Button(
                                     onClick = {
-                                        context.sendBroadcast(android.content.Intent(com.example.assist.AutomationRouter.ACTION_TRIGGER_CAPTURE))
+                                        context.sendBroadcast(
+                                            android.content.Intent(com.example.assist.AutomationRouter.ACTION_TRIGGER_CAPTURE)
+                                                .setPackage(context.packageName)
+                                        )
                                         onStatusMessage("⚡ ТЕСТОВЫЙ ИМПУЛЬС КАДРА ОТПРАВЛЕН!")
                                     },
                                     colors = ButtonDefaults.buttonColors(containerColor = CyberGreenDark),
                                     shape = RoundedCornerShape(6.dp),
-                                    modifier = Modifier.weight(1f).height(44.dp)
+                                    modifier = Modifier.weight(1f).height(44.dp).testTag("settings_test_capture_broadcast")
                                 ) {
                                     Text("⚡ ТЕСТ КАДР", color = Color.White, fontFamily = FontFamily.Monospace, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                                 }
                                 Button(
                                     onClick = {
-                                        context.sendBroadcast(android.content.Intent(com.example.assist.AutomationRouter.ACTION_TOGGLE_TORCH))
+                                        context.sendBroadcast(
+                                            android.content.Intent(com.example.assist.AutomationRouter.ACTION_TOGGLE_TORCH)
+                                                .setPackage(context.packageName)
+                                        )
                                         onStatusMessage("🔦 ТЕСТ ФОНАРИКА ОТПРАВЛЕН!")
                                     },
                                     colors = ButtonDefaults.buttonColors(containerColor = CyberSurface),
                                     shape = RoundedCornerShape(6.dp),
-                                    modifier = Modifier.weight(1f).height(44.dp)
+                                    modifier = Modifier.weight(1f).height(44.dp).testTag("settings_test_torch_broadcast")
                                 ) {
                                     Text("🔦 ТЕСТ СВЕТ", color = NeonCyan, fontFamily = FontFamily.Monospace, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                                 }

@@ -302,9 +302,9 @@ object OpsecSurfaceScanner {
         val zverReq = hasDeclaredPermission(context, "moe.shizuku.manager.permission.API_V23")
 
         val summary = when {
-            installed && adbEnabled -> "Shizuku ${versionName ?: "?"} + ADB ВКЛ (Zver без прав Shizuku)"
-            installed -> "Shizuku ${versionName ?: "?"} (ADB выкл, Zver без прав)"
-            else -> "Shizuku не установлен (Zver автономна)"
+            installed && adbEnabled -> "Shizuku ${versionName ?: "?"} + отладка по проводу ВКЛ (приложение не запрашивает права Shizuku)"
+            installed -> "Shizuku ${versionName ?: "?"} найден (приложение не использует права Shizuku)"
+            else -> "Shizuku не установлен (приложение работает автономно)"
         }
         return ShizukuAuditReport(
             installed = installed,
@@ -353,10 +353,10 @@ object OpsecSurfaceScanner {
         val stale = ageDays > STALE_WEBVIEW_THRESHOLD_DAYS
 
         val summary = if (providerPkg != null) {
-            val ageTxt = if (ageDays >= 0) ", обн. ${ageDays}д назад" else ""
-            "WebView $providerPkg v${verName ?: "?"}$ageTxt (в Zver: 0 WebView)"
+            val ageTxt = if (ageDays >= 0) ", обновлялся ${ageDays} дн. назад" else ""
+            "Встроенный браузер: не используется (системный $providerPkg v${verName ?: "?"}$ageTxt)"
         } else {
-            "WebView: headless/не обнаружен (в Zver: 0 WebView)"
+            "Встроенный браузер: не используется (системный модуль не найден)"
         }
         return WebViewHygieneReport(
             providerPackage = providerPkg,

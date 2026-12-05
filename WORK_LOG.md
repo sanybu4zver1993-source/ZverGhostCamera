@@ -483,5 +483,30 @@
 - **Локальные тесты (`gradle :app:testDebugUnitTest --offline --console=plain`):** `TEST VERIFIED` — **`CLASSES=32 TESTS=164 FAIL=0 ERR=0 SKIP=0`** (все 164 теста зелёные, включая `PartNObscuraVideoAndCamoTest` **7/7 PASS** и `P0DiagnosticsAndFixesTest` **5/5 алиасов**).
 - **На физическом устройстве Redmi 13C (`23108RN04Y`, Android 15 / HyperOS 2.0):** аппаратный экспорт MP4 через `ObscuraVideoProcessor`, скорость перекодирования, работа `PickVisualMedia` и обновление ярлыков лаунчера HyperOS — `UNVERIFIED` до проверки на телефоне.
 
+---
+
+## 2026-12-05 — Часть О (Устранение ART `VerifyError`/крашей съёмки, фиксы Вика ИИ, ускорение Anti-PRNU, подтверждение галереи и русский UX)
+
+### 1. Реализованные изменения
+- **Модуляризация Сейфа и устранение ART `VerifyError` (>256 DEX-регистров):**
+  - Разнесён крупный `GhostVaultDialog.kt` на 6 сфокусированных файлов: `GhostVaultState.kt`, `GhostVaultPinScreens.kt`, `GhostVaultViewerPanel.kt`, `GhostVaultListTabs.kt`, `GhostVaultExtraDialogs.kt`, `GhostVaultDialog.kt` — исключено переполнение DEX-регистров при ART-верификации на Android 15.
+  - В `GhostVaultExtraDialogs.kt` + `GhostVaultViewerPanel.kt` добавлен внутриоконный тёмный оверлей подтверждения выгрузки медиа из Сейфа в открытую галерею `Pictures/ZverClean` (`pendingGalleryExportConfirm`, `BackHandler`, кнопки `>= 48.dp` с тегами `vault_confirm_gallery_export_btn` / `vault_cancel_gallery_export_btn`).
+- **Стабильность камеры/видеозаписи и ускорение обработки фото:**
+  - **`CameraOverlayComponents.kt`, `GhostCameraScreen.kt`, `CaptureManager.kt`, `ExternalBridgeActivity.kt`:** добавлена защита от вылетов `main`-потока при съёмке CameraX `takePicture`, финализации MP4 и внешних интентах.
+  - **`ExifStripper.kt`:** ускорена зачистка и деформация Anti-PRNU каскадом горизонтальных/вертикальных полос без потери разрешения и при `0` байт метаданных.
+- **Исправления «Вика ИИ» и работа с IME-клавиатурой:**
+  - **`VikaAiSheet.kt`, `VikaAiTabs.kt`, `DialogInsetsHelper.kt`:** кнопка `⚡ Малипусики Офлайн` теперь всегда срабатывает при наличии коллбэка захвата (`hasMediaSource`) или кадра и никогда не молчит при отсутствии кадра — выводит явную ошибку «Сенсор камеры не отдал кадр» или читаемый локальный «Разбор кадра»; добавлена функция `formatCloudErrorForUserRu` с понятным русским объяснением кодов `429`, `401/403`, `404`, `5xx`, SOCKS5 Tor (`127.0.0.1:9050`), таймаутов и DNS; во вкладке «📊 Стата» выводятся сетевые ошибки и проба локального порта Tor; во вкладке «🔑 Ключи» добавлено пояснение соответствия маркетингового названия «Nano Banana 2» и рабочего ID модели (`gemini-2.5-flash-image`); учтены отступы IME (`DialogInsetsHelper.kt`), чтобы клавиатура не перекрывала поля ввода.
+- **Простой русский UX, Termux и плашки HUD:**
+  - **`GhostSettingsDialog.kt`, `OpsecSurfaceScanner.kt`:** переведены непонятные технические плашки гигиены, добавлена кнопка копирования последнего краш-лога (`copy_crash_breadcrumb_button`), а в разделе «⚡ Termux и Скрипты» все broadcast-команды и тестовая рассылка используют явный пакет `-p <packageName>`.
+  - **`CameraHudComponents.kt`:** в плашках HUD применён `FontFamily.SansSerif`, чтобы буква `'Й'` корректно отрисовывалась без дефектов системного шрифта HyperOS.
+
+### 2. Верификация Части О
+- **Debug сборка (`compile_applet`):** `BUILD VERIFIED` (`Build succeeded - the applet is compiled`).
+- **Release R8 сборка (`gradle :app:minifyReleaseWithR8 --offline --console=plain`):** `BUILD VERIFIED` (`BUILD SUCCESSFUL`).
+- **Аудит DEX Release (`dexdump` по `classes.dex`):** `Methods >= 256 regs: 0` (максимум во всём DEX — `241` регистр в `Loe7;.<clinit>`).
+- **Локальные тесты (`gradle :app:testDebugUnitTest --offline --console=plain`):** `TEST VERIFIED` — **`CLASSES=34 TESTS=172 FAIL=0 ERR=0 SKIP=0`** (все 172 теста зелёные, включая `PartOBugFixesTest` **8/8 PASS**).
+- **На физическом устройстве Redmi 13C (`23108RN04Y`, Android 15 / HyperOS 2.0):** реальный цикл фото/видеосъёмки CameraX HAL и записи в Сейф, живое соединение Orbot/Tor SOCKS5 `127.0.0.1:9050`, перекрытие клавиатуры IME и отрисовка `'Й'` в шрифте HyperOS, а также установка Release APK — `UNVERIFIED` до живого прогона на телефоне.
+
+
 
 

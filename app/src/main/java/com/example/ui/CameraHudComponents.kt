@@ -260,9 +260,9 @@ internal fun CameraTopHudAndDrawer(
                         ramMode -> NeonYellow
                         else -> CyberGreen
                     },
-                    fontFamily = FontFamily.Monospace,
+                    fontFamily = FontFamily.SansSerif,
                     fontWeight = FontWeight.Bold,
-                    fontSize = 9.sp,
+                    fontSize = 10.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -321,9 +321,9 @@ internal fun CameraTopHudAndDrawer(
                 Icon(Icons.Default.Lock, contentDescription = "Ввести ПИН", tint = NeonYellow, modifier = Modifier.size(13.dp))
                 Spacer(modifier = Modifier.width(6.dp))
                 Text(
-                    text = "СЕЙФ БЛОК (KEYSTORE) • НАЖМИ ВВЕСТИ ПИН",
+                    text = "СЕЙФ НА ЗАМКЕ • НАЖМИ ВВЕСТИ ПИН",
                     color = NeonYellow,
-                    fontFamily = FontFamily.Monospace,
+                    fontFamily = FontFamily.SansSerif,
                     fontWeight = FontWeight.Bold,
                     fontSize = 10.sp,
                     maxLines = 1,

@@ -262,6 +262,7 @@ fun GhostCameraScreen(
     val pendingTimeLapseSnapshot = remember { AtomicReference<GhostCryptoVault.CaptureKeySnapshot?>(null) }
     val visorVideoRecorder = remember { VisorVideoRecorder() }
     var isRecordingVideo by remember { mutableStateOf(false) }
+    var isFinalizingVideo by remember { mutableStateOf(false) }
 
     var isGyroEisEnabled by remember { mutableStateOf(ZverPrefs.isGyroEisEnabled(context)) }
     val timeLapseRecorder = remember { TimeLapseRecorder() }
@@ -1044,14 +1045,25 @@ fun GhostCameraScreen(
 
         if (isRecordingVideo) {
             try {
-                activeRecording?.stop()
-                activeRecording = null
+                isFinalizingVideo = true
                 isRecordingVideo = false
+                activeRecording?.stop()
                 triggerHapticFeedback(isStealthBlackoutActive)
                 lastStatusMessage = "⏳ ШИФРОВАНИЕ ВИДЕО В СЕЙФ..."
+                scope.launch {
+                    delay(10_000L)
+                    if (isFinalizingVideo && activeRecording == null) {
+                        isFinalizingVideo = false
+                    }
+                }
             } catch (e: Exception) {
+                activeRecording = null
+                isFinalizingVideo = false
                 lastStatusMessage = "СБОЙ ОСТАНОВКИ: ${e.message}"
             }
+        } else if (isFinalizingVideo) {
+            lastStatusMessage = "⏳ ЗАВЕРШЕНИЕ ПРОШЛОЙ ЗАПИСИ..."
+            return
         } else {
             val storage = com.example.camera.StorageWatchdog.evaluateAppStorage(context)
             if (!storage.canRecord) {
@@ -1076,75 +1088,89 @@ fun GhostCameraScreen(
                 }
 
                 val rec = pendingRec.start(ContextCompat.getMainExecutor(context)) { event ->
-                    when (event) {
-                        is VideoRecordEvent.Start -> {
-                            isRecordingVideo = true
-                            telemetry.recordingDurationSeconds = 0
-                            telemetry.recordingBytesWritten = 0L
-                            triggerHapticFeedback(isStealthBlackoutActive)
-                            lastStatusMessage = if (hasAudio) "🔴 ИДЁТ ЗАПИСЬ ВИДЕО..." else "🔴 ЗАПИСЬ ВИДЕО (БЕЗ ЗВУКА)"
-                        }
-                        is VideoRecordEvent.Status -> {
-                            telemetry.recordingBytesWritten = event.recordingStats.numBytesRecorded
-                        }
-                        is VideoRecordEvent.Finalize -> {
-                            val finalBytes = event.recordingStats.numBytesRecorded
-                            isRecordingVideo = false
-                            activeRecording = null
-                            telemetry.recordingBytesWritten = 0L
-                            val savedEvenWithLimit = event.error == VideoRecordEvent.Finalize.ERROR_DURATION_LIMIT_REACHED ||
-                                event.error == VideoRecordEvent.Finalize.ERROR_FILE_SIZE_LIMIT_REACHED
-                            if ((!event.hasError() || savedEvenWithLimit) && tempVideoFile.exists() && tempVideoFile.length() > 0L) {
-                                val pinnedKeyPair = pendingStopVideoKey.getAndSet(null)
-                                scope.launch(Dispatchers.IO) {
-                                    val cleanVideoFile = File(videoStageDir, "clean_video_${System.currentTimeMillis()}.mp4")
-                                    try {
-                                        val sanitized = Mp4Sanitizer.sanitizeMp4File(
-                                            tempVideoFile,
-                                            cleanVideoFile,
-                                            moveMoovToFront = ZverPrefs.isMp4FaststartEnabled(context)
-                                        )
-                                        val targetInput = if (sanitized && cleanVideoFile.exists()) cleanVideoFile else tempVideoFile
-                                        if (ZverPrefs.isRamOnlyMode(context)) {
-                                            val bytes = targetInput.readBytes()
-                                            GhostCryptoVault.addRamShot(bytes, isVideo = true)
-                                            GhostCryptoVault.shredFile(cleanVideoFile)
-                                        } else if (pinnedKeyPair != null) {
-                                            GhostCryptoVault.encryptFileToVaultWithKey(
-                                                context = context,
-                                                sourceFile = targetInput,
-                                                explicitKey = pinnedKeyPair.first,
-                                                explicitProfile = pinnedKeyPair.second,
-                                                prefix = GhostCryptoVault.MEDIA_VIDEO
+                    try {
+                        when (event) {
+                            is VideoRecordEvent.Start -> {
+                                isRecordingVideo = true
+                                isFinalizingVideo = false
+                                telemetry.recordingDurationSeconds = 0
+                                telemetry.recordingBytesWritten = 0L
+                                triggerHapticFeedback(isStealthBlackoutActive)
+                                lastStatusMessage = if (hasAudio) "🔴 ИДЁТ ЗАПИСЬ ВИДЕО..." else "🔴 ЗАПИСЬ ВИДЕО (БЕЗ ЗВУКА)"
+                            }
+                            is VideoRecordEvent.Status -> {
+                                telemetry.recordingBytesWritten = event.recordingStats.numBytesRecorded
+                            }
+                            is VideoRecordEvent.Finalize -> {
+                                val finalBytes = event.recordingStats.numBytesRecorded
+                                isRecordingVideo = false
+                                activeRecording = null
+                                telemetry.recordingBytesWritten = 0L
+                                val savedEvenWithLimit = event.error == VideoRecordEvent.Finalize.ERROR_DURATION_LIMIT_REACHED ||
+                                    event.error == VideoRecordEvent.Finalize.ERROR_FILE_SIZE_LIMIT_REACHED
+                                if ((!event.hasError() || savedEvenWithLimit) && tempVideoFile.exists() && tempVideoFile.length() > 0L) {
+                                    isFinalizingVideo = true
+                                    val pinnedKeyPair = pendingStopVideoKey.getAndSet(null)
+                                    scope.launch(Dispatchers.IO) {
+                                        val cleanVideoFile = File(videoStageDir, "clean_video_${System.currentTimeMillis()}.mp4")
+                                        try {
+                                            val sanitized = Mp4Sanitizer.sanitizeMp4File(
+                                                tempVideoFile,
+                                                cleanVideoFile,
+                                                moveMoovToFront = ZverPrefs.isMp4FaststartEnabled(context)
                                             )
-                                        } else {
-                                            GhostCryptoVault.encryptFileToVault(context, targetInput, prefix = GhostCryptoVault.MEDIA_VIDEO)
-                                        }
-                                        GhostCryptoVault.shredFile(tempVideoFile)
-                                        GhostCryptoVault.shredFile(cleanVideoFile)
-                                        val newCount = GhostCryptoVault.totalVaultItemsCount(context)
-                                        withContext(Dispatchers.Main) {
-                                            vaultCount = newCount
-                                            lastStatusMessage = "🎥 MP4 ОЧИЩЕН (0 МЕТА) И ЗАШИФРОВАН [#$newCount]"
-                                        }
-                                    } catch (e: Exception) {
-                                        GhostCryptoVault.shredFile(tempVideoFile)
-                                        GhostCryptoVault.shredFile(cleanVideoFile)
-                                        withContext(Dispatchers.Main) {
-                                            lastStatusMessage = "ОШИБКА ШИФРОВАНИЯ: ${e.message}"
+                                            val targetInput = if (sanitized && cleanVideoFile.exists()) cleanVideoFile else tempVideoFile
+                                            if (ZverPrefs.isRamOnlyMode(context)) {
+                                                val bytes = targetInput.readBytes()
+                                                GhostCryptoVault.addRamShot(bytes, isVideo = true)
+                                                GhostCryptoVault.shredFile(cleanVideoFile)
+                                            } else if (pinnedKeyPair != null) {
+                                                GhostCryptoVault.encryptFileToVaultWithKey(
+                                                    context = context,
+                                                    sourceFile = targetInput,
+                                                    explicitKey = pinnedKeyPair.first,
+                                                    explicitProfile = pinnedKeyPair.second,
+                                                    prefix = GhostCryptoVault.MEDIA_VIDEO
+                                                )
+                                            } else {
+                                                GhostCryptoVault.encryptFileToVault(context, targetInput, prefix = GhostCryptoVault.MEDIA_VIDEO)
+                                            }
+                                            GhostCryptoVault.shredFile(tempVideoFile)
+                                            GhostCryptoVault.shredFile(cleanVideoFile)
+                                            val newCount = GhostCryptoVault.totalVaultItemsCount(context)
+                                            withContext(Dispatchers.Main) {
+                                                vaultCount = newCount
+                                                isFinalizingVideo = false
+                                                lastStatusMessage = "🎥 MP4 ОЧИЩЕН (0 МЕТА) И ЗАШИФРОВАН [#$newCount]"
+                                            }
+                                        } catch (e: Throwable) {
+                                            GhostCryptoVault.shredFile(tempVideoFile)
+                                            GhostCryptoVault.shredFile(cleanVideoFile)
+                                            withContext(Dispatchers.Main) {
+                                                isFinalizingVideo = false
+                                                lastStatusMessage = "ОШИБКА ШИФРОВАНИЯ: ${e.message}"
+                                            }
                                         }
                                     }
+                                } else {
+                                    isFinalizingVideo = false
+                                    pendingStopVideoKey.set(null)
+                                    GhostCryptoVault.shredFile(tempVideoFile)
+                                    lastStatusMessage = "СБОЙ ЗАПИСИ КАМЕРЫ (код ${event.error}, ${finalBytes}B): ${event.cause?.message ?: "нет кадров"}"
                                 }
-                            } else {
-                                GhostCryptoVault.shredFile(tempVideoFile)
-                                lastStatusMessage = "СБОЙ ЗАПИСИ HAL (код ${event.error}, ${finalBytes}B): ${event.cause?.message ?: "нет кадров от кодека"}"
                             }
                         }
+                    } catch (cbErr: Throwable) {
+                        isRecordingVideo = false
+                        isFinalizingVideo = false
+                        activeRecording = null
+                        lastStatusMessage = "СБОЙ СОБЫТИЯ ВИДЕО: ${cbErr.message}"
                     }
                 }
                 activeRecording = rec
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
                 isRecordingVideo = false
+                isFinalizingVideo = false
                 activeRecording = null
                 telemetry.recordingBytesWritten = 0L
                 GhostCryptoVault.shredFile(tempVideoFile)
@@ -1156,60 +1182,70 @@ fun GhostCameraScreen(
     fun startVisorVideoRecordingInternal() {
         if (visorVideoRecorder.isRecording) {
             isRecordingVideo = false
+            isFinalizingVideo = true
             triggerHapticFeedback(isStealthBlackoutActive)
             lastStatusMessage = "⏳ ШИФРОВАНИЕ ВИЗОР-ВИДЕО..."
             val recordedBadge = visorMode.badgeRu
             val visorSnap = pendingVisorVideoSnapshot.getAndSet(null)
             scope.launch(Dispatchers.IO) {
-                val rawMp4 = visorVideoRecorder.stopAndFinalize(
-                    onBeforeSignalEos = { glRenderer.detachEncoderSurfaceBlocking() }
-                )
-                withContext(Dispatchers.Main) { telemetry.recordingBytesWritten = 0L }
-                if (rawMp4 != null && rawMp4.exists() && rawMp4.length() > 0L) {
-                    val stageDir = GhostCryptoVault.getVideoStageDir(context)
-                    val cleanMp4 = File(stageDir, "visor_clean_${System.currentTimeMillis()}.mp4")
-                    try {
-                        val sanitized = Mp4Sanitizer.sanitizeMp4File(
-                            rawMp4,
-                            cleanMp4,
-                            moveMoovToFront = ZverPrefs.isMp4FaststartEnabled(context)
-                        )
-                        val targetInput = if (sanitized && cleanMp4.exists()) cleanMp4 else rawMp4
-                        if (ZverPrefs.isRamOnlyMode(context)) {
-                            val bytes = targetInput.readBytes()
-                            GhostCryptoVault.addRamShot(bytes, isVideo = true)
-                        } else if (visorSnap != null) {
-                            GhostCryptoVault.encryptFileToVaultWithKey(
-                                context = context,
-                                sourceFile = targetInput,
-                                explicitKey = visorSnap.key,
-                                explicitProfile = visorSnap.profile,
-                                prefix = GhostCryptoVault.MEDIA_VIDEO
+                try {
+                    val rawMp4 = visorVideoRecorder.stopAndFinalize(
+                        onBeforeSignalEos = { glRenderer.detachEncoderSurfaceBlocking() }
+                    )
+                    withContext(Dispatchers.Main) { telemetry.recordingBytesWritten = 0L }
+                    if (rawMp4 != null && rawMp4.exists() && rawMp4.length() > 0L) {
+                        val stageDir = GhostCryptoVault.getVideoStageDir(context)
+                        val cleanMp4 = File(stageDir, "visor_clean_${System.currentTimeMillis()}.mp4")
+                        try {
+                            val sanitized = Mp4Sanitizer.sanitizeMp4File(
+                                rawMp4,
+                                cleanMp4,
+                                moveMoovToFront = ZverPrefs.isMp4FaststartEnabled(context)
                             )
-                        } else {
-                            GhostCryptoVault.encryptFileToVault(context, targetInput, prefix = GhostCryptoVault.MEDIA_VIDEO)
+                            val targetInput = if (sanitized && cleanMp4.exists()) cleanMp4 else rawMp4
+                            if (ZverPrefs.isRamOnlyMode(context)) {
+                                val bytes = targetInput.readBytes()
+                                GhostCryptoVault.addRamShot(bytes, isVideo = true)
+                            } else if (visorSnap != null) {
+                                GhostCryptoVault.encryptFileToVaultWithKey(
+                                    context = context,
+                                    sourceFile = targetInput,
+                                    explicitKey = visorSnap.key,
+                                    explicitProfile = visorSnap.profile,
+                                    prefix = GhostCryptoVault.MEDIA_VIDEO
+                                )
+                            } else {
+                                GhostCryptoVault.encryptFileToVault(context, targetInput, prefix = GhostCryptoVault.MEDIA_VIDEO)
+                            }
+                            GhostCryptoVault.shredFile(rawMp4)
+                            GhostCryptoVault.shredFile(cleanMp4)
+                            val newCount = GhostCryptoVault.totalVaultItemsCount(context)
+                            withContext(Dispatchers.Main) {
+                                vaultCount = newCount
+                                lastStatusMessage = "🎥 ВИЗОР MP4 ($recordedBadge, 0 МЕТА) В СЕЙФЕ [#$newCount]"
+                            }
+                        } catch (e: Throwable) {
+                            GhostCryptoVault.shredFile(rawMp4)
+                            GhostCryptoVault.shredFile(cleanMp4)
+                            withContext(Dispatchers.Main) {
+                                lastStatusMessage = "ОШИБКА ШИФРОВАНИЯ ВИЗОРА: ${e.message}"
+                            }
                         }
-                        GhostCryptoVault.shredFile(rawMp4)
-                        GhostCryptoVault.shredFile(cleanMp4)
-                        val newCount = GhostCryptoVault.totalVaultItemsCount(context)
+                    } else {
                         withContext(Dispatchers.Main) {
-                            vaultCount = newCount
-                            lastStatusMessage = "🎥 ВИЗОР MP4 ($recordedBadge, 0 МЕТА) В СЕЙФЕ [#$newCount]"
-                        }
-                    } catch (e: Exception) {
-                        GhostCryptoVault.shredFile(rawMp4)
-                        GhostCryptoVault.shredFile(cleanMp4)
-                        withContext(Dispatchers.Main) {
-                            lastStatusMessage = "ОШИБКА ШИФРОВАНИЯ ВИЗОРА: ${e.message}"
+                            lastStatusMessage = "ВИДЕО ВИЗОРА НЕ СОХРАНЕНО"
                         }
                     }
-                } else {
-                    rawMp4?.let { GhostCryptoVault.shredFile(it) }
+                } finally {
                     withContext(Dispatchers.Main) {
-                        lastStatusMessage = "СБОЙ ВИЗОР-ВИДЕО: нет кадров"
+                        isFinalizingVideo = false
                     }
                 }
             }
+            return
+        }
+        if (isFinalizingVideo) {
+            lastStatusMessage = "⏳ ЗАВЕРШЕНИЕ ПРОШЛОЙ ЗАПИСИ..."
             return
         }
 
@@ -1632,6 +1668,10 @@ fun GhostCameraScreen(
             startVideoRecordingInternal()
             return
         }
+        if (isFinalizingVideo) {
+            lastStatusMessage = "⏳ ЗАВЕРШЕНИЕ ПРОШЛОЙ ЗАПИСИ..."
+            return
+        }
         if (visorMode != VisorMode.NORMAL && (activeImageAnalysis != null || useGpuVisorPipeline)) {
             if (ZverPrefs.isMuteVideoAudio(context) || isAudioWatcherActive) {
                 startVisorVideoRecordingInternal()
@@ -2022,9 +2062,21 @@ fun GhostCameraScreen(
             .build()
 
         if (isRecordingVideo && activeRecording != null) {
-            try { activeRecording?.stop() } catch (_: Exception) {}
-            activeRecording = null
+            try {
+                isFinalizingVideo = true
+                activeRecording?.stop()
+            } catch (_: Exception) {
+                isFinalizingVideo = false
+            }
             isRecordingVideo = false
+        }
+        if (isFinalizingVideo) {
+            var waitSteps = 0
+            while (isFinalizingVideo && waitSteps < 30) {
+                delay(100)
+                waitSteps++
+            }
+            isFinalizingVideo = false
         }
 
         try { activeImageAnalysis?.clearAnalyzer() } catch (_: Exception) {}

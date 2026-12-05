@@ -25,6 +25,7 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
@@ -843,48 +844,55 @@ class CaptureManager(
         return strippedSegments
     }
 
-    private suspend fun captureRawJpeg(): RawShot = suspendCancellableCoroutine { cont ->
-        imageCapture.takePicture(
-            captureExecutor,
-            object : ImageCapture.OnImageCapturedCallback() {
-                override fun onCaptureSuccess(image: ImageProxy) {
-                    var bufferBytes: ByteArray? = null
-                    try {
-                        val planes = image.planes
-                        if (planes.isEmpty()) {
-                            throw IOException("ImageProxy contains no planes")
+    private suspend fun captureRawJpeg(): RawShot =
+        withTimeoutOrNull(7_000L) {
+            suspendCancellableCoroutine { cont ->
+                try {
+                    imageCapture.takePicture(
+                        captureExecutor,
+                        object : ImageCapture.OnImageCapturedCallback() {
+                            override fun onCaptureSuccess(image: ImageProxy) {
+                                var bufferBytes: ByteArray? = null
+                                try {
+                                    val planes = image.planes
+                                    if (planes.isEmpty()) {
+                                        throw IOException("ImageProxy contains no planes")
+                                    }
+                                    val buffer = planes[0].buffer
+                                    val remaining = buffer.remaining()
+                                    if (remaining <= 0) {
+                                        throw IOException("Empty buffer from CameraX HAL")
+                                    }
+
+                                    bufferBytes = ByteArray(remaining)
+                                    buffer.get(bufferBytes)
+
+                                    val rotation = image.imageInfo.rotationDegrees
+
+                                    if (cont.isActive) {
+                                        cont.resume(RawShot(bufferBytes, rotation))
+                                        bufferBytes = null
+                                    }
+                                } catch (e: Exception) {
+                                    if (cont.isActive) cont.resumeWithException(e)
+                                } finally {
+                                    bufferBytes?.let { Arrays.fill(it, 0.toByte()) }
+                                    image.close()
+                                }
+                            }
+
+                            override fun onError(exception: ImageCaptureException) {
+                                if (cont.isActive) {
+                                    cont.resumeWithException(exception)
+                                }
+                            }
                         }
-                        val buffer = planes[0].buffer
-                        val remaining = buffer.remaining()
-                        if (remaining <= 0) {
-                            throw IOException("Empty buffer from CameraX HAL")
-                        }
-
-                        bufferBytes = ByteArray(remaining)
-                        buffer.get(bufferBytes)
-
-                        val rotation = image.imageInfo.rotationDegrees
-
-                        if (cont.isActive) {
-                            cont.resume(RawShot(bufferBytes, rotation))
-                            bufferBytes = null
-                        }
-                    } catch (e: Exception) {
-                        if (cont.isActive) cont.resumeWithException(e)
-                    } finally {
-                        bufferBytes?.let { Arrays.fill(it, 0.toByte()) }
-                        image.close()
-                    }
-                }
-
-                override fun onError(exception: ImageCaptureException) {
-                    if (cont.isActive) {
-                        cont.resumeWithException(exception)
-                    }
+                    )
+                } catch (e: Throwable) {
+                    if (cont.isActive) cont.resumeWithException(e)
                 }
             }
-        )
-    }
+        } ?: throw IOException("Таймаут камеры (7с) — сенсор не отдал кадр")
 
     data class TwoStageAiFrame(
         val fullBytes: ByteArray,

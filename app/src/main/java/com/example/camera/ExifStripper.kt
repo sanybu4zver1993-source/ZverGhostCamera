@@ -386,23 +386,35 @@ object ExifStripper {
             return warped
         }
 
-        // Inject low-amplitude CSPRNG micro-dither (±2 LSB) across RGB channels
-        val pixels = IntArray(outW * outH)
-        warped.getPixels(pixels, 0, outW, 0, 0, outW, outH)
+        // Inject low-amplitude CSPRNG micro-dither (±2 LSB) across RGB channels in cache-friendly 32-row strips
+        val stripRows = min(32, outH)
+        val stripPixels = IntArray(outW * stripRows)
         var state = secureRandom.nextInt() or 1
-        for (i in pixels.indices) {
-            state = state xor (state shl 13)
-            state = state xor (state ushr 17)
-            state = state xor (state shl 5)
-            val delta = (state and 3) - 1 // -1, 0, +1, +2
+        var y = 0
+        while (y < outH) {
+            val rowsThisStrip = min(stripRows, outH - y)
+            val count = outW * rowsThisStrip
+            warped.getPixels(stripPixels, 0, outW, 0, y, outW, rowsThisStrip)
+            var i = 0
+            while (i < count) {
+                state = state xor (state shl 13)
+                state = state xor (state ushr 17)
+                state = state xor (state shl 5)
+                val delta = (state and 3) - 1 // -1, 0, +1, +2
 
-            val c = pixels[i]
-            val r = (((c ushr 16) and 0xFF) + delta).coerceIn(0, 255)
-            val g = (((c ushr 8) and 0xFF) + delta).coerceIn(0, 255)
-            val b = ((c and 0xFF) + delta).coerceIn(0, 255)
-            pixels[i] = (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+                val c = stripPixels[i]
+                var r = ((c ushr 16) and 0xFF) + delta
+                if (r < 0) r = 0 else if (r > 255) r = 255
+                var g = ((c ushr 8) and 0xFF) + delta
+                if (g < 0) g = 0 else if (g > 255) g = 255
+                var b = (c and 0xFF) + delta
+                if (b < 0) b = 0 else if (b > 255) b = 255
+                stripPixels[i] = (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+                i++
+            }
+            warped.setPixels(stripPixels, 0, outW, 0, y, outW, rowsThisStrip)
+            y += rowsThisStrip
         }
-        warped.setPixels(pixels, 0, outW, 0, 0, outW, outH)
         return warped
     }
 
@@ -742,18 +754,17 @@ object ExifStripper {
      */
     fun auditBytes(bytes: ByteArray): AuditReport {
         if (bytes.size >= 12 &&
-            String(bytes, 0, 4, Charsets.US_ASCII) == "RIFF" &&
-            String(bytes, 8, 4, Charsets.US_ASCII) == "WEBP"
+            isFourCC(bytes, 0, 'R', 'I', 'F', 'F') &&
+            isFourCC(bytes, 8, 'W', 'E', 'B', 'P')
         ) {
             val segments = mutableListOf<String>()
             var metaBytes = 0
             var p = 12
-            val metadataFourCC = setOf("EXIF", "XMP ", "ICCP")
             while (p + 8 <= bytes.size) {
-                val fourCC = String(bytes, p, 4, Charsets.US_ASCII)
-                val size = ByteBuffer.wrap(bytes, p + 4, 4).order(ByteOrder.LITTLE_ENDIAN).int
+                val size = readLeInt(bytes, p + 4)
                 if (size < 0 || p + 8 + size > bytes.size) break
-                if (fourCC in metadataFourCC) {
+                val fourCC = String(bytes, p, 4, Charsets.US_ASCII)
+                if (isWebpMetaTag(bytes, p)) {
                     metaBytes += 8 + size
                     segments.add("$fourCC (META! ${size}B)")
                 } else {
