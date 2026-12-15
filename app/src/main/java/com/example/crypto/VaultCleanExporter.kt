@@ -53,6 +53,9 @@ object VaultCleanExporter {
                 plainBytes,
                 moveMoovToFront = com.example.security.ZverPrefs.isMp4FaststartEnabled(context)
             )
+            if (!Mp4Sanitizer.auditMp4(payloadBytes).isClean) {
+                throw IOException("Экспорт отменён: MP4 не прошёл очистку метаданных")
+            }
             ext = "mp4"
             mime = "video/mp4"
             relPath = "${Environment.DIRECTORY_MOVIES}/$EXPORT_SUBDIR"

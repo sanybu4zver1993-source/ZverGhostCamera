@@ -1,8 +1,11 @@
 package com.example.security
 
+import android.app.Activity
+import android.app.ActivityManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.pm.PackageManager
+import android.os.Build
 
 /**
  * CamouflageManager:
@@ -62,6 +65,22 @@ object CamouflageManager {
             }
             pm.setComponentEnabledSetting(component, state, PackageManager.DONT_KILL_APP)
         }
+    }
+
+    fun syncTaskDescription(activity: Activity) {
+        try {
+            val mode = getCurrentCamouflage(activity)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                activity.setTaskDescription(
+                    ActivityManager.TaskDescription.Builder()
+                        .setLabel(mode.displayName)
+                        .build()
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                activity.setTaskDescription(ActivityManager.TaskDescription(mode.displayName))
+            }
+        } catch (_: Throwable) {}
     }
 
     fun verifyManifestAliases(context: Context): Map<CamouflageMode, Boolean> {

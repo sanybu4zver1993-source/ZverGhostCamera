@@ -143,6 +143,8 @@ private fun VaultViewerToolbar(
         )
 
         val isSelectedDiskVideo = state.selectedFile != null && GhostCryptoVault.isVideoFile(state.selectedFile!!)
+        val isSelectedQuarantinedVideo = (state.selectedFile != null && GhostCryptoVault.isQuarantinedVideoFile(state.selectedFile!!)) ||
+            (state.selectedRamId != null && state.ramShots.firstOrNull { it.id == state.selectedRamId }?.isUncleanQuarantine == true)
         if (state.decryptedBitmap != null || state.decryptedVideoFile != null || isSelectedDiskVideo) {
             Button(
                 onClick = {
@@ -282,6 +284,10 @@ private fun VaultViewerToolbar(
 
         Button(
             onClick = {
+                if (isSelectedQuarantinedVideo) {
+                    state.statusMessage = "⛔ ЭКСПОРТ ЗАБЛОКИРОВАН: MP4 В КАРАНТИНЕ (МЕТА НЕ ОЧИЩЕНА)"
+                    return@Button
+                }
                 scope.launch {
                     try {
                         val isVideo = state.selectedFile?.let { GhostCryptoVault.isVideoFile(it) }
@@ -332,15 +338,23 @@ private fun VaultViewerToolbar(
 
         // Gallery Export requires explicit warning confirmation before writing outside encrypted vault
         Button(
-            onClick = { state.pendingGalleryExportConfirm = true },
-            colors = ButtonDefaults.buttonColors(containerColor = VaultTheme.Cyan.copy(alpha = 0.2f)),
+            onClick = {
+                if (isSelectedQuarantinedVideo) {
+                    state.statusMessage = "⛔ В ГАЛЕРЕЮ ЗАПРЕЩЕНО: MP4 НЕ ПРОШЁЛ ОЧИСТКУ"
+                } else {
+                    state.pendingGalleryExportConfirm = true
+                }
+            },
+            colors = ButtonDefaults.buttonColors(
+                containerColor = if (isSelectedQuarantinedVideo) VaultTheme.Red.copy(alpha = 0.25f) else VaultTheme.Cyan.copy(alpha = 0.2f)
+            ),
             shape = RoundedCornerShape(6.dp),
             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
             modifier = Modifier.testTag("vault_export_gallery_btn")
         ) {
-            Icon(Icons.Default.PhotoLibrary, contentDescription = "Выгрузить в галерею", modifier = Modifier.size(14.dp), tint = VaultTheme.Cyan)
+            Icon(Icons.Default.PhotoLibrary, contentDescription = "Выгрузить в галерею", modifier = Modifier.size(14.dp), tint = if (isSelectedQuarantinedVideo) VaultTheme.Red else VaultTheme.Cyan)
             Spacer(modifier = Modifier.width(4.dp))
-            Text("В ГАЛЕРЕЮ", fontFamily = FontFamily.Monospace, fontSize = 10.sp, color = VaultTheme.Cyan)
+            Text(if (isSelectedQuarantinedVideo) "КАРАНТИН" else "В ГАЛЕРЕЮ", fontFamily = FontFamily.Monospace, fontSize = 10.sp, color = if (isSelectedQuarantinedVideo) VaultTheme.Red else VaultTheme.Cyan)
         }
 
         if (state.selectedMonoId != null && state.decryptedRawBytes != null) {
@@ -595,16 +609,34 @@ private fun ColumnScope.VaultVideoViewerContent(
                                             cleanCopy,
                                             moveMoovToFront = ZverPrefs.isMp4FaststartEnabled(context)
                                         )
-                                        val srcToStore = if (sanitized && cleanCopy.exists()) cleanCopy else preview.copyTo(cleanCopy, overwrite = true)
+                                        val isClean = sanitized && cleanCopy.exists() && cleanCopy.length() > 0L
+                                        val srcToStore = if (isClean) cleanCopy else preview.copyTo(cleanCopy, overwrite = true)
                                         if (ZverPrefs.isRamOnlyMode(context)) {
                                             val bytes = srcToStore.readBytes()
-                                            val shot = GhostCryptoVault.addRamShot(bytes, isVideo = true)
+                                            val shot = GhostCryptoVault.addRamShot(
+                                                bytes,
+                                                isVideo = true,
+                                                isUncleanQuarantine = !isClean
+                                            )
                                             GhostCryptoVault.shredFile(cleanCopy)
-                                            "⚡ КОПИЯ С ГОЛОСОМ В ОЗУ (RAM_${shot.id})"
+                                            if (isClean) {
+                                                "⚡ КОПИЯ С ГОЛОСОМ В ОЗУ (RAM_${shot.id})"
+                                            } else {
+                                                "⚠ КОПИЯ В ОЗУ [КАРАНТИН — ЭКСПОРТ ЗАПРЕЩЁН]"
+                                            }
                                         } else {
-                                            val savedFile = GhostCryptoVault.encryptFileToVault(context, srcToStore, GhostCryptoVault.MEDIA_VIDEO)
+                                            val prefix = if (isClean) {
+                                                GhostCryptoVault.MEDIA_VIDEO
+                                            } else {
+                                                GhostCryptoVault.MEDIA_QUARANTINE_VIDEO
+                                            }
+                                            val savedFile = GhostCryptoVault.encryptFileToVault(context, srcToStore, prefix)
                                             GhostCryptoVault.shredFile(cleanCopy)
-                                            "💾 КОПИЯ С ГОЛОСОМ: ${savedFile.name}"
+                                            if (isClean) {
+                                                "💾 КОПИЯ С ГОЛОСОМ: ${savedFile.name}"
+                                            } else {
+                                                "⚠ КАРАНТИН (MP4 НЕ ОЧИЩЕН): ${savedFile.name}"
+                                            }
                                         }
                                     }
                                     state.statusMessage = msg

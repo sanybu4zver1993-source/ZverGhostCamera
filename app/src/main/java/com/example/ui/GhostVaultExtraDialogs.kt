@@ -153,6 +153,12 @@ internal fun GhostVaultExtraDialogs(
                         Button(
                             onClick = {
                                 state.pendingGalleryExportConfirm = false
+                                val isQuarantined = (state.selectedFile != null && GhostCryptoVault.isQuarantinedVideoFile(state.selectedFile!!)) ||
+                                    (state.selectedRamId != null && state.ramShots.firstOrNull { it.id == state.selectedRamId }?.isUncleanQuarantine == true)
+                                if (isQuarantined) {
+                                    state.statusMessage = "⛔ ЭКСПОРТ ЗАПРЕЩЁН: ФАЙЛ В КАРАНТИНЕ (НЕ ОЧИЩЕН ОТ МЕТАДАННЫХ)"
+                                    return@Button
+                                }
                                 scope.launch {
                                     try {
                                         val isVideo = state.selectedFile?.let { GhostCryptoVault.isVideoFile(it) }

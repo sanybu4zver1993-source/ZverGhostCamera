@@ -1,5 +1,6 @@
 package com.example.ui
 
+import android.app.Activity
 import android.content.Context
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
@@ -40,6 +41,7 @@ import com.example.security.ScreenStealthGuard
 import com.example.security.SecureClipboard
 import com.example.security.ZverPrefs
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
@@ -102,8 +104,12 @@ fun GhostSettingsDialog(
     var flipDisguise by remember { mutableStateOf(ZverPrefs.isFlipToDisguiseEnabled(context)) }
     var screenRecBlock by remember { mutableStateOf(ZverPrefs.isScreenRecBlockEnabled(context)) }
     var screenPanicMode by remember { mutableStateOf(ZverPrefs.getScreenPanicMode(context)) }
-    val stealthGuardStatus = remember { ScreenStealthGuard.getStatus(context) }
-    val hygieneSurface = remember { OpsecSurfaceScanner.scanSurface(context) }
+    val stealthGuardStatus by produceState<ScreenStealthGuard.ScreenStealthStatus?>(initialValue = null, context) {
+        value = withContext(Dispatchers.IO) { ScreenStealthGuard.getStatus(context) }
+    }
+    val hygieneSurface by produceState<OpsecSurfaceScanner.OpsecSurfaceReport?>(initialValue = null, context) {
+        value = withContext(Dispatchers.IO) { OpsecSurfaceScanner.scanSurface(context) }
+    }
     var gcf3EnvelopeEnabled by remember { mutableStateOf(ZverPrefs.isGcf3EnvelopeEnabled(context)) }
     var mp4FaststartEnabled by remember { mutableStateOf(ZverPrefs.isMp4FaststartEnabled(context)) }
     var zvb2PqEnabled by remember { mutableStateOf(ZverPrefs.isZvb2Enabled(context)) }
@@ -123,9 +129,24 @@ fun GhostSettingsDialog(
     var alwaysCalcGate by remember { mutableStateOf(ZverPrefs.isAlwaysCalculatorGateEnabled(context)) }
     var volumeAction by remember { mutableStateOf(ZverPrefs.getVolumeKeyAction(context)) }
     val transportConfig by ByokManager.transportConfigFlow.collectAsState()
-    val strongBoxCapable = remember { ByokManager.isStrongBoxSupported(context) }
-    val cameraDiagReport = remember(boundUseCasesSummary) {
-        CameraDiagnostics.buildTextReport(context, boundUseCasesSummary)
+    val strongBoxCapable by produceState(initialValue = false, context) {
+        value = withContext(Dispatchers.IO) { ByokManager.isStrongBoxSupported(context) }
+    }
+    val cameraDiagReport by produceState(initialValue = "Сканирование камеры...", context, boundUseCasesSummary) {
+        value = withContext(Dispatchers.IO) {
+            CameraDiagnostics.buildTextReport(context, boundUseCasesSummary)
+        }
+    }
+    var automationEnabled by remember { mutableStateOf(ZverPrefs.isExternalAutomationEnabled(context)) }
+    var automationToken by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(automationEnabled) {
+        automationToken = withContext(Dispatchers.IO) {
+            if (automationEnabled) {
+                ZverPrefs.getOrCreateAutomationToken(context)
+            } else {
+                ZverPrefs.peekAutomationTokenIfPresent(context)
+            }
+        }
     }
 
     Dialog(
@@ -435,35 +456,47 @@ fun GhostSettingsDialog(
                                     .testTag("settings_hygiene_badge"),
                                 verticalArrangement = Arrangement.spacedBy(3.dp)
                             ) {
-                                Text(
-                                    text = "🛡️ Состояние системы: ${hygieneSurface.eolShield.summaryRu}",
-                                    color = if (hygieneSurface.eolShield.isEolOrOver365d) CyberRed else NeonCyan,
-                                    fontFamily = FontFamily.SansSerif,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 10.sp,
-                                    lineHeight = 13.sp
-                                )
-                                Text(
-                                    text = "• ${hygieneSurface.webViewHygiene.summaryRu}",
-                                    color = CyberMuted,
-                                    fontFamily = FontFamily.SansSerif,
-                                    fontSize = 9.5.sp,
-                                    lineHeight = 12.sp
-                                )
-                                Text(
-                                    text = "• ${hygieneSurface.shizukuAudit.summaryRu}",
-                                    color = CyberMuted,
-                                    fontFamily = FontFamily.SansSerif,
-                                    fontSize = 9.5.sp,
-                                    lineHeight = 12.sp
-                                )
-                                Text(
-                                    text = "• Стелс-щит: ${stealthGuardStatus.lastActionSummary}",
-                                    color = CyberMuted,
-                                    fontFamily = FontFamily.SansSerif,
-                                    fontSize = 9.5.sp,
-                                    lineHeight = 12.sp
-                                )
+                                val surfaceSnap = hygieneSurface
+                                val guardSnap = stealthGuardStatus
+                                if (surfaceSnap == null || guardSnap == null) {
+                                    Text(
+                                        text = "🛡️ Состояние системы: сканирование...",
+                                        color = NeonCyan,
+                                        fontFamily = FontFamily.SansSerif,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 10.sp
+                                    )
+                                } else {
+                                    Text(
+                                        text = "🛡️ Состояние системы: ${surfaceSnap.eolShield.summaryRu}",
+                                        color = if (surfaceSnap.eolShield.isEolOrOver365d) CyberRed else NeonCyan,
+                                        fontFamily = FontFamily.SansSerif,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 10.sp,
+                                        lineHeight = 13.sp
+                                    )
+                                    Text(
+                                        text = "• ${surfaceSnap.webViewHygiene.summaryRu}",
+                                        color = CyberMuted,
+                                        fontFamily = FontFamily.SansSerif,
+                                        fontSize = 9.5.sp,
+                                        lineHeight = 12.sp
+                                    )
+                                    Text(
+                                        text = "• ${surfaceSnap.shizukuAudit.summaryRu}",
+                                        color = CyberMuted,
+                                        fontFamily = FontFamily.SansSerif,
+                                        fontSize = 9.5.sp,
+                                        lineHeight = 12.sp
+                                    )
+                                    Text(
+                                        text = "• Стелс-щит: ${guardSnap.lastActionSummary}",
+                                        color = CyberMuted,
+                                        fontFamily = FontFamily.SansSerif,
+                                        fontSize = 9.5.sp,
+                                        lineHeight = 12.sp
+                                    )
+                                }
                             }
                             SecurityToggleRow(
                                 title = "Выбор из Сейфа для Телеги и чатов",
@@ -619,10 +652,17 @@ fun GhostSettingsDialog(
                                             .background(if (sel) CyberGreen else CyberSurface)
                                             .border(1.dp, if (sel) CyberGreen else CyberBorder, RoundedCornerShape(6.dp))
                                             .clickable {
-                                                CamouflageManager.setCamouflage(context, mode)
-                                                currentCamo = mode
-                                                onCamouflageChanged(mode)
-                                                onStatusMessage("ИКОНКА: $label")
+                                                if (mode != CamouflageManager.CamouflageMode.ZVER && !GhostCryptoVault.isConfigured(context)) {
+                                                    onStatusMessage("Сначала задайте ПИН-код входа!")
+                                                    onDismiss()
+                                                    onOpenPinSetup()
+                                                } else {
+                                                    CamouflageManager.setCamouflage(context, mode)
+                                                    (context as? Activity)?.let { CamouflageManager.syncTaskDescription(it) }
+                                                    currentCamo = mode
+                                                    onCamouflageChanged(mode)
+                                                    onStatusMessage("ИКОНКА: $label")
+                                                }
                                             }
                                             .padding(horizontal = 8.dp, vertical = 6.dp)
                                             .testTag("settings_camo_${mode.name.lowercase()}")
@@ -635,10 +675,16 @@ fun GhostSettingsDialog(
                                 subtitle = "Даже если стоит обычная иконка Zver — сначала открывается калькулятор (порог входа твой ПИН + =)",
                                 checked = alwaysCalcGate,
                                 testTag = "settings_always_calc_gate"
-                            ) {
-                                alwaysCalcGate = it
-                                ZverPrefs.setAlwaysCalculatorGateEnabled(context, it)
-                                onStatusMessage(if (it) "ВХОД ТОЛЬКО ЧЕРЕЗ КАЛЬКУЛЯТОР: ВКЛ" else "ЗАМОК ПРИ МАСКИРОВКЕ: АВТО")
+                            ) { next ->
+                                if (next && !GhostCryptoVault.isConfigured(context)) {
+                                    onStatusMessage("Сначала задайте ПИН-код входа!")
+                                    onDismiss()
+                                    onOpenPinSetup()
+                                } else {
+                                    alwaysCalcGate = next
+                                    ZverPrefs.setAlwaysCalculatorGateEnabled(context, next)
+                                    onStatusMessage(if (next) "ВХОД ТОЛЬКО ЧЕРЕЗ КАЛЬКУЛЯТОР: ВКЛ" else "ЗАМОК ПРИ МАСКИРОВКЕ: АВТО")
+                                }
                             }
 
                             Spacer(modifier = Modifier.height(8.dp))
@@ -928,6 +974,23 @@ fun GhostSettingsDialog(
                                 modifier = Modifier.padding(bottom = 6.dp)
                             )
 
+                            var promptDraft by remember(currentPrompt) { mutableStateOf(currentPrompt) }
+                            val latestPromptDraft by rememberUpdatedState(promptDraft)
+                            LaunchedEffect(promptDraft) {
+                                if (promptDraft != currentPrompt) {
+                                    delay(350)
+                                    ByokManager.saveCustomPrompt(context, promptDraft)
+                                }
+                            }
+                            DisposableEffect(Unit) {
+                                onDispose {
+                                    val draft = latestPromptDraft
+                                    if (draft != ByokManager.customPromptFlow.value) {
+                                        ByokManager.saveCustomPrompt(context, draft)
+                                    }
+                                }
+                            }
+
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -953,6 +1016,7 @@ fun GhostSettingsDialog(
                                             .background(NeonCyan.copy(alpha = 0.15f))
                                             .border(1.dp, NeonCyan.copy(alpha = 0.5f), RoundedCornerShape(4.dp))
                                             .clickable {
+                                                promptDraft = text
                                                 ByokManager.saveCustomPrompt(context, text)
                                                 onStatusMessage("ИНСТРУКЦИЯ: $title")
                                             }
@@ -964,10 +1028,8 @@ fun GhostSettingsDialog(
                             Spacer(modifier = Modifier.height(8.dp))
 
                             OutlinedTextField(
-                                value = currentPrompt,
-                                onValueChange = {
-                                    ByokManager.saveCustomPrompt(context, it)
-                                },
+                                value = promptDraft,
+                                onValueChange = { promptDraft = it },
                                 label = { Text("Текст инструкции для нейросети", fontSize = 11.sp) },
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -1096,83 +1158,170 @@ fun GhostSettingsDialog(
                         SettingsTab.TERMUX_AUTOMATION -> {
                             Text("УПРАВЛЕНИЕ ИЗ TERMUX, SHIZUKU, ORBOT И MACRODROID", color = CyberGreen, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 12.sp)
                             Text(
-                                "Связь с другими программами без root-прав. Камера принимает короткие ссылки zver:// и прямые сигналы от скриптов в Termux и MacroDroid.",
+                                "Связь с другими программами без root-прав. По умолчанию внешнее управление отключено (fail-closed): при включении создаётся 256-бит токен в AndroidKeyStore.",
                                 color = CyberMuted,
                                 fontSize = 10.sp,
                                 modifier = Modifier.padding(vertical = 4.dp)
                             )
 
-                            val eco = remember { com.example.assist.AutomationRouter.inspectEcosystem(context) }
+                            SecurityToggleRow(
+                                title = "Внешнее управление (Termux / MacroDroid / URI)",
+                                subtitle = if (automationEnabled) {
+                                    "Активно: команды zver:// и broadcast принимаются только с токеном"
+                                } else {
+                                    "Заблокировано (fail-closed): сторонние ссылки и broadcast игнорируются"
+                                },
+                                checked = automationEnabled,
+                                testTag = "settings_automation_enabled_switch"
+                            ) { next ->
+                                automationEnabled = next
+                                ZverPrefs.setExternalAutomationEnabled(context, next)
+                                scope.launch {
+                                    if (next) {
+                                        val tok = withContext(Dispatchers.IO) { ZverPrefs.getOrCreateAutomationToken(context) }
+                                        automationToken = tok
+                                        onStatusMessage(if (tok != null) "ВНЕШНЕЕ УПРАВЛЕНИЕ: ВКЛ (ТОКЕН АКТИВЕН)" else "ТОКЕН НЕ СОЗДАН")
+                                    } else {
+                                        onStatusMessage("ВНЕШНЕЕ УПРАВЛЕНИЕ: ВЫКЛ")
+                                    }
+                                }
+                            }
+
+                            if (automationEnabled) {
+                                val maskedTok = automationToken?.let { tok ->
+                                    if (tok.length > 10) "${tok.take(6)}••••${tok.takeLast(4)}" else "активен"
+                                } ?: "генерация..."
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 4.dp)
+                                        .background(CyberSurface, RoundedCornerShape(8.dp))
+                                        .border(1.dp, NeonCyan.copy(alpha = 0.4f), RoundedCornerShape(8.dp))
+                                        .padding(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = "ТОКЕН АВТОМАТИЗАЦИИ (KeyStore): $maskedTok",
+                                        color = NeonCyan,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 10.sp
+                                    )
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        OutlinedButton(
+                                            onClick = {
+                                                val tok = automationToken
+                                                if (!tok.isNullOrBlank()) {
+                                                    SecureClipboard.copySensitive(context, "Zver Automation Token", tok)
+                                                    onStatusMessage("ТОКЕН СКОПИРОВАН (45с)")
+                                                }
+                                            },
+                                            enabled = !automationToken.isNullOrBlank(),
+                                            shape = RoundedCornerShape(6.dp),
+                                            modifier = Modifier.weight(1f).height(40.dp).testTag("settings_copy_automation_token_btn")
+                                        ) {
+                                            Text("📋 ТОКЕН", color = CyberGreen, fontFamily = FontFamily.Monospace, fontSize = 10.sp)
+                                        }
+                                        OutlinedButton(
+                                            onClick = {
+                                                scope.launch {
+                                                    val rotated = withContext(Dispatchers.IO) { ZverPrefs.rotateAutomationToken(context) }
+                                                    automationToken = rotated
+                                                    onStatusMessage(if (rotated != null) "↻ ТОКЕН ОБНОВЛЁН" else "СБОЙ РОТАЦИИ ТОКЕНА")
+                                                }
+                                            },
+                                            shape = RoundedCornerShape(6.dp),
+                                            modifier = Modifier.weight(1f).height(40.dp).testTag("settings_rotate_automation_token_btn")
+                                        ) {
+                                            Text("↻ СМЕНИТЬ ТОКЕН", color = NeonYellow, fontFamily = FontFamily.Monospace, fontSize = 10.sp)
+                                        }
+                                    }
+                                }
+                            }
+
+                            val eco by produceState<com.example.assist.AutomationRouter.EcosystemAppStatus?>(initialValue = null, context) {
+                                value = withContext(Dispatchers.IO) { com.example.assist.AutomationRouter.inspectEcosystem(context) }
+                            }
 
                             Text("СТАТУС ПРОГРАММ НА ТЕЛЕФОНЕ:", color = NeonCyan, fontFamily = FontFamily.Monospace, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                             Spacer(modifier = Modifier.height(4.dp))
 
-                            FlowRow(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                AppBadge("Termux", eco.termux) {
-                                    context.packageManager.getLaunchIntentForPackage("com.termux")?.let { context.startActivity(it) }
-                                }
-                                AppBadge("Termux:API", eco.termuxApi) {
-                                    context.packageManager.getLaunchIntentForPackage("com.termux.api")?.let { context.startActivity(it) }
-                                }
-                                AppBadge(if (eco.shizukuVersion != null) "Shizuku ${eco.shizukuVersion}" else "Shizuku", eco.shizuku) {
-                                    context.packageManager.getLaunchIntentForPackage("moe.shizuku.privileged.api")?.let { context.startActivity(it) }
-                                }
-                                AppBadge("MacroDroid", eco.macroDroid) {
-                                    context.packageManager.getLaunchIntentForPackage("com.arlosoft.macrodroid")?.let { context.startActivity(it) }
-                                }
-                                AppBadge("Orbot / Tor", eco.orbot) {
-                                    (context.packageManager.getLaunchIntentForPackage("org.torproject.android")
-                                        ?: context.packageManager.getLaunchIntentForPackage("org.torproject.torbrowser"))
-                                        ?.let { context.startActivity(it) }
+                            if (eco == null) {
+                                Text("Сканирование окружения...", color = CyberMuted, fontFamily = FontFamily.Monospace, fontSize = 10.sp)
+                            } else {
+                                val ecoSnap = eco!!
+                                FlowRow(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    AppBadge("Termux", ecoSnap.termux) {
+                                        context.packageManager.getLaunchIntentForPackage("com.termux")?.let { context.startActivity(it) }
+                                    }
+                                    AppBadge("Termux:API", ecoSnap.termuxApi) {
+                                        context.packageManager.getLaunchIntentForPackage("com.termux.api")?.let { context.startActivity(it) }
+                                    }
+                                    AppBadge(if (ecoSnap.shizukuVersion != null) "Shizuku ${ecoSnap.shizukuVersion}" else "Shizuku", ecoSnap.shizuku) {
+                                        context.packageManager.getLaunchIntentForPackage("moe.shizuku.privileged.api")?.let { context.startActivity(it) }
+                                    }
+                                    AppBadge("MacroDroid", ecoSnap.macroDroid) {
+                                        context.packageManager.getLaunchIntentForPackage("com.arlosoft.macrodroid")?.let { context.startActivity(it) }
+                                    }
+                                    AppBadge("Orbot / Tor", ecoSnap.orbot) {
+                                        (context.packageManager.getLaunchIntentForPackage("org.torproject.android")
+                                            ?: context.packageManager.getLaunchIntentForPackage("org.torproject.torbrowser"))
+                                            ?.let { context.startActivity(it) }
+                                    }
                                 }
                             }
 
                             Spacer(modifier = Modifier.height(10.dp))
 
+                            val tokenForCmd = automationToken ?: "<TOKEN>"
                             Text("ГОТОВЫЕ КОМАНДЫ ДЛЯ TERMUX И СКРИПТОВ:", color = CyberGreen, fontFamily = FontFamily.Monospace, fontSize = 11.sp, fontWeight = FontWeight.Bold)
 
+                            val captureUriCmd = "am start -d \"zver://capture?token=$tokenForCmd\""
                             AutomationCommandCard(
                                 label = "Сделать фото с текущей сцены (Termux / ADB):",
-                                cmd = "am start -d zver://capture",
+                                cmd = captureUriCmd,
                                 onCopy = {
-                                    SecureClipboard.copySensitive(context, "Zver Capture URI", "am start -d zver://capture")
+                                    SecureClipboard.copySensitive(context, "Zver Capture URI", captureUriCmd)
                                     onStatusMessage("СКОПИРОВАНО (45с)")
                                 }
                             )
 
+                            val sentinelUriCmd = "am start -d \"zver://sentinel?arm=1&token=$tokenForCmd\""
                             AutomationCommandCard(
                                 label = "Поставить / снять Дозор (охрану) удалённо:",
-                                cmd = "am start -d \"zver://sentinel?arm=1\"",
+                                cmd = sentinelUriCmd,
                                 onCopy = {
-                                    SecureClipboard.copySensitive(context, "Zver Sentinel URI", "am start -d \"zver://sentinel?arm=1\"")
+                                    SecureClipboard.copySensitive(context, "Zver Sentinel URI", sentinelUriCmd)
                                     onStatusMessage("КОМАНДА ДОЗОРА СКОПИРОВАНА (45с)")
                                 }
                             )
 
+                            val modeUriCmd = "am start -d \"zver://mode?name=NIGHT&token=$tokenForCmd\""
                             AutomationCommandCard(
                                 label = "Переключить режим (Фото | Видео | Ночь | Визор | Дозор | Документы):",
-                                cmd = "am start -d \"zver://mode?name=NIGHT\"",
+                                cmd = modeUriCmd,
                                 onCopy = {
-                                    SecureClipboard.copySensitive(context, "Zver Mode URI", "am start -d \"zver://mode?name=NIGHT\"")
+                                    SecureClipboard.copySensitive(context, "Zver Mode URI", modeUriCmd)
                                     onStatusMessage("КОМАНДА РЕЖИМА СКОПИРОВАНА (45с)")
                                 }
                             )
 
+                            val ramUriCmd = "am start -d \"zver://ram?on=1&token=$tokenForCmd\"  # или zver://lock?token=..."
                             AutomationCommandCard(
                                 label = "Режим только в памяти (без диска) / Экстренный замок:",
-                                cmd = "am start -d \"zver://ram?on=1\"  # или zver://lock",
+                                cmd = ramUriCmd,
                                 onCopy = {
-                                    SecureClipboard.copySensitive(context, "Zver RAM URI", "am start -d \"zver://ram?on=1\"")
+                                    SecureClipboard.copySensitive(context, "Zver RAM URI", "am start -d \"zver://ram?on=1&token=$tokenForCmd\"")
                                     onStatusMessage("КОМАНДА ПАМЯТИ СКОПИРОВАНА (45с)")
                                 }
                             )
 
                             val pkgName = context.packageName
-                            val armBroadcastCmd = "am broadcast -p $pkgName -a com.example.camera.ARM_SENTINEL --ez armed true"
+                            val armBroadcastCmd = "am broadcast -p $pkgName -a com.example.camera.ARM_SENTINEL --ez armed true --es token \"$tokenForCmd\""
                             AutomationCommandCard(
                                 label = "Фоновый сигнал охраны для скриптов (MacroDroid / Tasker / Termux):",
                                 cmd = armBroadcastCmd,
@@ -1182,7 +1331,7 @@ fun GhostSettingsDialog(
                                 }
                             )
 
-                            val torchBroadcastCmd = "am broadcast -p $pkgName -a com.example.camera.TOGGLE_TORCH"
+                            val torchBroadcastCmd = "am broadcast -p $pkgName -a com.example.camera.TOGGLE_TORCH --es token \"$tokenForCmd\""
                             AutomationCommandCard(
                                 label = "Фонарик / Захват кадра фоновой командой:",
                                 cmd = torchBroadcastCmd,
@@ -1200,10 +1349,12 @@ fun GhostSettingsDialog(
                             ) {
                                 Button(
                                     onClick = {
-                                        context.sendBroadcast(
-                                            android.content.Intent(com.example.assist.AutomationRouter.ACTION_TRIGGER_CAPTURE)
-                                                .setPackage(context.packageName)
-                                        )
+                                        val intent = android.content.Intent(com.example.assist.AutomationRouter.ACTION_TRIGGER_CAPTURE)
+                                            .setPackage(context.packageName)
+                                        automationToken?.let {
+                                            intent.putExtra(com.example.assist.AutomationRouter.EXTRA_TOKEN, it)
+                                        }
+                                        context.sendBroadcast(intent)
                                         onStatusMessage("⚡ ТЕСТОВЫЙ ИМПУЛЬС КАДРА ОТПРАВЛЕН!")
                                     },
                                     colors = ButtonDefaults.buttonColors(containerColor = CyberGreenDark),
@@ -1214,10 +1365,12 @@ fun GhostSettingsDialog(
                                 }
                                 Button(
                                     onClick = {
-                                        context.sendBroadcast(
-                                            android.content.Intent(com.example.assist.AutomationRouter.ACTION_TOGGLE_TORCH)
-                                                .setPackage(context.packageName)
-                                        )
+                                        val intent = android.content.Intent(com.example.assist.AutomationRouter.ACTION_TOGGLE_TORCH)
+                                            .setPackage(context.packageName)
+                                        automationToken?.let {
+                                            intent.putExtra(com.example.assist.AutomationRouter.EXTRA_TOKEN, it)
+                                        }
+                                        context.sendBroadcast(intent)
                                         onStatusMessage("🔦 ТЕСТ ФОНАРИКА ОТПРАВЛЕН!")
                                     },
                                     colors = ButtonDefaults.buttonColors(containerColor = CyberSurface),

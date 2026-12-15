@@ -28,9 +28,10 @@ import javax.crypto.spec.SecretKeySpec
 import org.json.JSONArray
 
 /**
- * GhostCryptoVault v3.0:
- * - 3-Contour Vault: MAIN, DECOY, and DURESS (Duress silently shreds MAIN + Monolith & opens DECOY).
- * - Ephemeral RAM-Only Contour: stores shots strictly in volatile memory (0 bytes touched on flash).
+ * GhostCryptoVault v3.1:
+ * - 3-Contour Vault: MAIN, DECOY, and DURESS (Duress shreds MAIN + Monolith with recovery journal & opens DECOY).
+ * - Ephemeral RAM-Only Contour: keeps shots in volatile process RAM without saving persistent vault files
+ *   (video capture staging still uses shredded temp storage before encryption/RAM move).
  * - Hardware TEE KeyStore with dynamic StrongBox capability check (Helio G85 safe).
  * - PBKDF2WithHmacSHA256 (600k iterations) Key Derivation & AES-256-GCM Key Wrapping.
  * - ZERO String objects for PIN (CharArray with mandatory zero-fill).
@@ -39,6 +40,7 @@ import org.json.JSONArray
 object GhostCryptoVault {
     const val MEDIA_PHOTO = "shot"
     const val MEDIA_VIDEO = "vid"
+    const val MEDIA_QUARANTINE_VIDEO = "qvid"
 
     private const val ANDROID_KEYSTORE = "AndroidKeyStore"
     private const val AES_GCM = "AES/GCM/NoPadding"
@@ -52,6 +54,7 @@ object GhostCryptoVault {
 
     private const val DURESS_SALT_FILE = "salt_duress.dat"
     private const val DURESS_KEY_FILE = "wrapped_duress.key"
+    private const val DURESS_WIPE_JOURNAL_FILE = "duress_wipe_pending.flag"
     private const val MAX_KEYRING_HISTORY = 24
 
     class KeyStoreUnavailableException(message: String, cause: Throwable? = null) : IOException(message, cause)
@@ -86,7 +89,8 @@ object GhostCryptoVault {
         val id: String,
         val bytes: ByteArray,
         val timestamp: Long,
-        val isVideo: Boolean
+        val isVideo: Boolean,
+        val isUncleanQuarantine: Boolean = false
     )
 
     enum class KeySourceKind(val labelRu: String) {
@@ -478,7 +482,7 @@ object GhostCryptoVault {
                     }
                 }
 
-                // 3. Try Duress PIN (Silent Plausible-Deniability Panic Shred)
+                // 3. Try Duress PIN (Atomic-journaled Panic Shred of MAIN + Monolith, opens DECOY)
                 if (hasDuressConfigured(context)) {
                     val duressMatch = tryUnwrapFiles(
                         File(context.filesDir, DURESS_SALT_FILE),
@@ -486,16 +490,13 @@ object GhostCryptoVault {
                         pin
                     )
                     if (duressMatch != null) {
-                        clearRamShots()
-                        shredProfile(context, VaultProfile.MAIN)
-                        MonoVaultEngine.cryptoShredMonolith(context)
-                        shredFile(File(context.filesDir, DURESS_SALT_FILE))
-                        shredFile(File(context.filesDir, DURESS_KEY_FILE))
+                        executeDuressWipeLocked(context)
                         activeMainKey = null
                         unlockedLegacyMainKeys.clear()
                         activeProfile = VaultProfile.DECOY
                         sessionGenerationCounter.incrementAndGet()
                         ZverPrefs.resetFailedPinAttempts(context)
+                        ZverPrefs.touchActivity(context)
                         return UnlockOutcome.DURESS_WIPED
                     }
                 }
@@ -504,6 +505,40 @@ object GhostCryptoVault {
             } finally {
                 Arrays.fill(pin, '0')
             }
+        }
+    }
+
+    private fun writeDuressJournalMarker(context: Context) {
+        val journal = File(context.filesDir, DURESS_WIPE_JOURNAL_FILE)
+        try {
+            FileOutputStream(journal).use { fos ->
+                fos.write(byteArrayOf(0x31))
+                fos.fd.sync()
+            }
+        } catch (_: Exception) {}
+    }
+
+    private fun executeDuressWipeLocked(context: Context) {
+        writeDuressJournalMarker(context)
+        clearRamShots()
+        shredProfile(context, VaultProfile.MAIN)
+        MonoVaultEngine.cryptoShredMonolith(context)
+        shredFile(File(context.filesDir, DURESS_SALT_FILE))
+        shredFile(File(context.filesDir, DURESS_KEY_FILE))
+        shredFile(File(context.filesDir, DURESS_WIPE_JOURNAL_FILE))
+    }
+
+    fun completePendingDuressWipeIfAny(context: Context): Boolean {
+        val journal = File(context.filesDir, DURESS_WIPE_JOURNAL_FILE)
+        if (!journal.exists()) return false
+        synchronized(vaultMutex) {
+            if (!journal.exists()) return false
+            executeDuressWipeLocked(context)
+            activeMainKey = null
+            unlockedLegacyMainKeys.clear()
+            activeProfile = VaultProfile.DECOY
+            sessionGenerationCounter.incrementAndGet()
+            return true
         }
     }
 
@@ -783,7 +818,11 @@ object GhostCryptoVault {
 
     // --- EPHEMERAL RAM-ONLY VAULT CONTOUR ---
 
-    fun addRamShot(bytes: ByteArray, isVideo: Boolean = false): RamShot {
+    fun addRamShot(
+        bytes: ByteArray,
+        isVideo: Boolean = false,
+        isUncleanQuarantine: Boolean = false
+    ): RamShot {
         synchronized(ramLock) {
             var currentTotal = ramShots.sumOf { it.bytes.size.toLong() }
             while (ramShots.isNotEmpty() && currentTotal + bytes.size > MAX_RAM_VAULT_BYTES) {
@@ -795,7 +834,8 @@ object GhostCryptoVault {
                 id = UUID.randomUUID().toString().take(8),
                 bytes = bytes,
                 timestamp = System.currentTimeMillis(),
-                isVideo = isVideo
+                isVideo = isVideo,
+                isUncleanQuarantine = isUncleanQuarantine
             )
             ramShots.add(shot)
             return shot
@@ -937,7 +977,10 @@ object GhostCryptoVault {
         return Pair(targetFile, cos)
     }
 
-    fun isVideoFile(file: File): Boolean = file.name.startsWith("${MEDIA_VIDEO}_")
+    fun isQuarantinedVideoFile(file: File): Boolean = file.name.startsWith("${MEDIA_QUARANTINE_VIDEO}_")
+
+    fun isVideoFile(file: File): Boolean =
+        file.name.startsWith("${MEDIA_VIDEO}_") || isQuarantinedVideoFile(file)
 
     fun encryptBytesToVault(context: Context, plainBytes: ByteArray, prefix: String = MEDIA_PHOTO): File {
         StorageBudget.requireSpaceForOperation(
@@ -1283,39 +1326,43 @@ object GhostCryptoVault {
         explicitProfile: VaultProfile = activeProfile,
         prefix: String = MEDIA_VIDEO
     ): File {
-        try {
-            StorageBudget.requireSpaceForOperation(
-                context = context,
-                requiredOperationBytes = sourceFile.length() + 4096L,
-                operationLabel = "шифрование медиа в Сейф"
+        StorageBudget.requireSpaceForOperation(
+            context = context,
+            requiredOperationBytes = sourceFile.length() + 4096L,
+            operationLabel = "шифрование медиа в Сейф"
+        )
+        val targetFile = if (ZverPrefs.isGcf3EnvelopeEnabled(context)) {
+            val vaultDir = explicitProfile.getDirectory(context)
+            val target = File(
+                vaultDir,
+                "${prefix}_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(8)}.gcf"
             )
-            if (ZverPrefs.isGcf3EnvelopeEnabled(context)) {
-                val vaultDir = explicitProfile.getDirectory(context)
-                val targetFile = File(
-                    vaultDir,
-                    "${prefix}_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(8)}.gcf"
-                )
-                GcfChunkedCodec.encryptFileAtomicallyGcf3(sourceFile, targetFile, explicitKey)
-                return targetFile
-            }
-            val useGcf2 = prefix == MEDIA_VIDEO || sourceFile.length() > 1024L * 1024L
+            GcfChunkedCodec.encryptFileAtomicallyGcf3(sourceFile, target, explicitKey)
+            target
+        } else {
+            val useGcf2 = prefix == MEDIA_VIDEO || prefix == MEDIA_QUARANTINE_VIDEO || sourceFile.length() > 1024L * 1024L
             if (useGcf2) {
                 val vaultDir = explicitProfile.getDirectory(context)
-                val targetFile = File(
+                val target = File(
                     vaultDir,
                     "${prefix}_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(8)}.gcf"
                 )
-                GcfChunkedCodec.encryptFileAtomically(sourceFile, targetFile, explicitKey)
-                return targetFile
-            }
-            return writeEncryptedAtomicallyWithKey(context, explicitKey, explicitProfile, prefix) { out ->
-                FileInputStream(sourceFile).use { input ->
-                    input.copyTo(out)
+                GcfChunkedCodec.encryptFileAtomically(sourceFile, target, explicitKey)
+                target
+            } else {
+                writeEncryptedAtomicallyWithKey(context, explicitKey, explicitProfile, prefix) { out ->
+                    FileInputStream(sourceFile).use { input ->
+                        input.copyTo(out)
+                    }
                 }
             }
-        } finally {
-            shredFile(sourceFile)
         }
+        if (!targetFile.exists() || targetFile.length() <= 0L) {
+            throw IOException("Зашифрованный файл Сейфа отсутствует после записи: ${targetFile.name}")
+        }
+        // Only shred source after verified encrypted commit so failures never destroy the original.
+        shredFile(sourceFile)
+        return targetFile
     }
 
     /**
@@ -1901,13 +1948,18 @@ object GhostCryptoVault {
 
     /**
      * Dead-Man Switch: wipes vault if user has been inactive for configured N days.
+     * Guards against backward system clock jumps (nowMs < lastMs) so clock tampering doesn't corrupt state.
      */
     fun checkDeadManSwitch(context: Context, nowMs: Long = System.currentTimeMillis()): Boolean {
+        completePendingDuressWipeIfAny(context)
         val days = ZverPrefs.getDeadManDays(context)
         if (days <= 0 || !isConfigured(context)) return false
         val lastMs = ZverPrefs.getLastActivityEpochMs(context)
         if (lastMs <= 0L) {
             ZverPrefs.touchActivity(context, nowMs)
+            return false
+        }
+        if (nowMs < lastMs) {
             return false
         }
         val thresholdMs = days * 86_400_000L

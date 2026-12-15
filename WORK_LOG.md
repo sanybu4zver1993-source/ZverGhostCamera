@@ -507,6 +507,35 @@
 - **Локальные тесты (`gradle :app:testDebugUnitTest --offline --console=plain`):** `TEST VERIFIED` — **`CLASSES=34 TESTS=172 FAIL=0 ERR=0 SKIP=0`** (все 172 теста зелёные, включая `PartOBugFixesTest` **8/8 PASS**).
 - **На физическом устройстве Redmi 13C (`23108RN04Y`, Android 15 / HyperOS 2.0):** реальный цикл фото/видеосъёмки CameraX HAL и записи в Сейф, живое соединение Orbot/Tor SOCKS5 `127.0.0.1:9050`, перекрытие клавиатуры IME и отрисовка `'Й'` в шрифте HyperOS, а также установка Release APK — `UNVERIFIED` до живого прогона на телефоне.
 
+---
+
+## 2026-12-15 — Часть П (Часть 1: Критические фиксы безопасности, Fail-Closed MP4/Сейф, Termux-токен и Калькулятор)
+
+### 1. Реализованные изменения
+- **Крипто-Сейф и отказ от потери данных / отката часов (`GhostCryptoVault.kt`):**
+  - В `encryptFileToVaultWithKey` убран `finally { shredFile(sourceFile) }` — исходник затирается строго после подтверждения `targetFile.exists() && targetFile.length() > 0L`.
+  - Добавлен crash-recovery журнал тревожного ПИН (`DURESS_WIPE_JOURNAL_FILE` + `completePendingDuressWipeIfAny`), обновляется `ZverPrefs.touchActivity` при `DURESS_WIPED`, а `checkDeadManSwitch` игнорирует откат системных часов (`nowMs < lastMs`).
+- **Fail-Closed MP4-пайплайн, видео-карантин и Obscura (`Mp4Sanitizer.kt`, `VaultCleanExporter.kt`, `ObscuraVideoProcessor.kt`, `ExternalBridgeActivity.kt`, `GhostCameraScreen.kt`, `GhostVaultViewerPanel.kt`, `GhostVaultListTabs.kt`, `GhostVaultExtraDialogs.kt`, `PrivacyEditorDialog.kt`):**
+  - `Mp4Sanitizer.sanitizeMp4Bytes` теперь бросает `IOException` при отсутствии `ftyp`/`moov`, наличии фрагментации (`moof`/`sidx`/`mfra`/`mvex`), переполнении 32-бит `stco` или провале повторного `auditMp4(...).isClean`; добавлена поддержка 64-бит боксов (`size == 1L`).
+  - Введён префикс карантина видео `MEDIA_QUARANTINE_VIDEO` (`qvid_`) / `RamShot.isUncleanQuarantine` во всех точках записи видео/голоса (`GhostCameraScreen`, `GhostVaultViewerPanel`), с блокировкой выгрузки таких роликов в галерею/шаринг (`GhostVaultViewerPanel`, `GhostVaultExtraDialogs`).
+  - В `ObscuraVideoProcessor` добавлены `recommendExportSettings(info: VideoInfo)`, `targetFps`, коллбэк отмены `isCancelled` и удаление выходного файла при провале санитации; в `PrivacyEditorDialog` заменены разрозненные drag-переменные на `RegionDragState` (0 `!!`), превью перенесено в `produceState(Dispatchers.Default)` и подключены выбор пресета `540p/15fps` / `720p/24fps` и кнопка отмены экспорта.
+- **Opt-in Termux/URI токен, удаление `:assist` и синхронизация Recents (`ZverPrefs.kt`, `AutomationRouter.kt`, `MainActivity.kt`, `CamouflageManager.kt`, `AndroidManifest.xml`, `GhostAssistService.kt`):**
+  - Добавлено opt-in включение внешнего управления (`isExternalAutomationEnabled = false` по умолчанию) и 256-бит токен в `AndroidKeyStore` (`ks_zver_automation_token`) с constant-time проверкой (`MessageDigest.isEqual`).
+  - `MainActivity.dispatchOrQueueAction` больше никогда не откладывает кинетические/аппаратные команды (`CapturePhoto`, `ToggleVideo`, `ToggleTorch`, `SetSentinelArmed`) при заблокированной/непривязанной камере; `recordLastCrashBreadcrumb` вычищает пути файловой системы и токены (`sanitizeCrashSummary`).
+  - Удалён мёртвый сервис `GhostAssistService` (`:assist`) из кода и манифеста; `CamouflageManager.syncTaskDescription` обновляет подпись приложения в окне недавних задач Android Recents.
+- **Асинхронные сканы UI, дебаунс промпта, калькулятор без бэкдора `"1337"` и ПИН-замок маскировки (`GhostSettingsDialog.kt`, `CameraDialogsLayer.kt`, `GhostCameraScreen.kt`, `DecoyCalculatorScreen.kt`):**
+  - Сканы гигиены, статуса стелс-щита, диагностики камеры и экосистемы Termux перенесены в `produceState` на `Dispatchers.IO`; добавлен дебаунс `350ms` + сброс при закрытии для поля промпта и панель управления токеном в `GhostSettingsDialog`.
+  - Включение маскировки/«всегда калькулятор» заблокировано до настройки ПИН-кода входа.
+  - Из `DecoyCalculatorScreen` полностью удалён бэкдор `"1337"`, добавлена настройка первого ПИН по долгому нажатию `AC` (только когда Сейф ещё не настроен), исправлена процентная математика HyperOS (`200 + 10 % = 220`) и добавлена адаптация высоты кнопок/скролла для компактных экранов.
+
+### 2. Верификация Части 1
+- **Debug сборка (`compile_applet`):** `BUILD VERIFIED`.
+- **Release R8 сборка (`./gradlew :app:minifyReleaseWithR8`):** `BUILD VERIFIED` (`BUILD SUCCESSFUL`).
+- **Аудит DEX Release (`dexdump`):** `HIGH_REG_METHODS_GE_256=0` (`classes.dex`: `59927` методов, `13496` классов).
+- **Локальные тесты (`./gradlew :app:testDebugUnitTest`):** `TEST VERIFIED` — **`CLASSES=35 TESTS=178 FAIL=0 ERR=0 SKIP=0`**, включая `PartPZeroSecurityAndFailClosedTest` (**6/6 PASS**) и обновлённый `PartCHardeningAndFeaturesTest` (**5/5 PASS**).
+- **На физическом устройстве Redmi 13C (`23108RN04Y`, Android 15 / HyperOS 2.0):** реальный запуск Termux/MacroDroid с токеном из KeyStore, перерисовка Android Recents и живой экспорт Obscura MP4 — `UNVERIFIED` до проверки на устройстве.
+
+
 
 
 

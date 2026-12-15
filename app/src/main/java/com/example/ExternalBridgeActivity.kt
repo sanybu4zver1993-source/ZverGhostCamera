@@ -579,14 +579,18 @@ private fun BridgeCameraPane(
                                             cleanMp4,
                                             moveMoovToFront = ZverPrefs.isMp4FaststartEnabled(context)
                                         )
-                                        val finalFile = if (okSan && cleanMp4.exists()) cleanMp4 else rawMp4
+                                        if (!okSan || !cleanMp4.exists() || cleanMp4.length() <= 0L) {
+                                            GhostCryptoVault.shredFile(rawMp4)
+                                            GhostCryptoVault.shredFile(cleanMp4)
+                                            throw IllegalStateException("Очистка MP4 не удалась — отправка отменена (fail-closed)")
+                                        }
                                         if (saveCopyToVault) {
                                             try {
                                                 if (ZverPrefs.isRamOnlyMode(context)) {
-                                                    GhostCryptoVault.addRamShot(finalFile.readBytes(), isVideo = true)
+                                                    GhostCryptoVault.addRamShot(cleanMp4.readBytes(), isVideo = true)
                                                 } else {
                                                     val copyTmp = File(stageDir, "vault_dup_${System.currentTimeMillis()}.mp4")
-                                                    finalFile.copyTo(copyTmp, overwrite = true)
+                                                    cleanMp4.copyTo(copyTmp, overwrite = true)
                                                     GhostCryptoVault.encryptFileToVault(
                                                         context,
                                                         copyTmp,
@@ -597,7 +601,7 @@ private fun BridgeCameraPane(
                                         }
                                         val delivered = deliverVideoFile(
                                             context = context,
-                                            videoFile = finalFile,
+                                            videoFile = cleanMp4,
                                             extraOutputUri = extraOutputUri
                                         )
                                         GhostCryptoVault.shredFile(rawMp4)

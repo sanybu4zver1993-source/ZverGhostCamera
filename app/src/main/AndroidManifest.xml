@@ -200,11 +200,6 @@
         </receiver>
 
         <service
-            android:name=".assist.GhostAssistService"
-            android:exported="false"
-            android:process=":assist" />
-
-        <service
             android:name=".sandbox.MediaQuarantineService"
             android:exported="false"
             android:isolatedProcess="true"

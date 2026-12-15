@@ -179,9 +179,40 @@ object ObscuraVideoProcessor {
         return rotated
     }
 
+    data class VideoExportRecommendation(
+        val maxLongSide: Int,
+        val targetFps: Int,
+        val isLongClipWarning: Boolean,
+        val labelRu: String
+    )
+
+    fun recommendExportSettings(info: VideoInfo): VideoExportRecommendation {
+        val sec = info.durationMs / 1000L
+        return when {
+            sec >= 30L -> VideoExportRecommendation(
+                maxLongSide = 540,
+                targetFps = 15,
+                isLongClipWarning = true,
+                labelRu = "540p • 15 fps (ускорено для длинного ролика ${sec}с)"
+            )
+            sec >= 15L -> VideoExportRecommendation(
+                maxLongSide = 720,
+                targetFps = 18,
+                isLongClipWarning = false,
+                labelRu = "720p • 18 fps (баланс для ${sec}с)"
+            )
+            else -> VideoExportRecommendation(
+                maxLongSide = 720,
+                targetFps = 24,
+                isLongClipWarning = false,
+                labelRu = "720p • 24 fps (чётко)"
+            )
+        }
+    }
+
     /**
      * Transcodes [inputMp4] -> [outputMp4] offline with ObscuraCam per-zone and full-frame effects,
-     * preserving original AAC audio 1:1 and sanitizing MP4 metadata atoms via [Mp4Sanitizer].
+     * preserving original AAC audio 1:1 and sanitizing MP4 metadata atoms via [Mp4Sanitizer] (fail-closed).
      */
     fun processVideoOffline(
         context: Context,
@@ -195,10 +226,15 @@ object ObscuraVideoProcessor {
         customMaskBitmap: Bitmap? = null,
         fullFrameConfig: OfflinePrivacyEngine.FullFrameEffectConfig = OfflinePrivacyEngine.FullFrameEffectConfig(),
         maxLongSide: Int = 720,
+        targetFps: Int = 24,
+        isCancelled: () -> Boolean = { false },
         onProgress: (Float) -> Unit = {}
     ): VideoProcessResult {
         if (!inputMp4.exists() || inputMp4.length() <= 0L) {
             return VideoProcessResult(false, outputFile = outputMp4, 0, false, "Видеофайл не найден")
+        }
+        if (isCancelled() || Thread.currentThread().isInterrupted) {
+            return VideoProcessResult(false, outputFile = outputMp4, 0, false, "Обработка видео отменена")
         }
 
         val info = inspectVideoFile(inputMp4)
@@ -261,10 +297,12 @@ object ObscuraVideoProcessor {
             decoder.start()
 
             // Prepare Encoder with YUV420Flexible input
+            val clampedFps = targetFps.coerceIn(10, 30)
+            val minFrameIntervalUs = 1_000_000L / clampedFps.toLong()
             val encFormat = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, encW, encH).apply {
                 setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible)
-                setInteger(MediaFormat.KEY_BIT_RATE, max(1_400_000, encW * encH * 4))
-                setInteger(MediaFormat.KEY_FRAME_RATE, 24)
+                setInteger(MediaFormat.KEY_BIT_RATE, max(1_200_000, encW * encH * 4))
+                setInteger(MediaFormat.KEY_FRAME_RATE, clampedFps)
                 setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
             }
             encoder = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
@@ -326,7 +364,19 @@ object ObscuraVideoProcessor {
                 }
             }
 
+            var lastEncodedPtsUs = Long.MIN_VALUE
+
             while (!encOutputDone) {
+                if (isCancelled() || Thread.currentThread().isInterrupted) {
+                    try { if (outputMp4.exists()) outputMp4.delete() } catch (_: Exception) {}
+                    return VideoProcessResult(
+                        success = false,
+                        outputFile = outputMp4,
+                        framesProcessed = framesProcessed,
+                        hasAudio = info.hasAudio,
+                        detailRu = "Обработка видео отменена"
+                    )
+                }
                 // Feed decoder input
                 if (!decInputDone) {
                     val inIdx = decoder.dequeueInputBuffer(5_000L)
@@ -350,11 +400,15 @@ object ObscuraVideoProcessor {
                     val outIdx = decoder.dequeueOutputBuffer(decInfo, 5_000L)
                     if (outIdx >= 0) {
                         val isEos = (decInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0
-                        if (decInfo.size > 0) {
+                        val keepFrame = isEos ||
+                            lastEncodedPtsUs == Long.MIN_VALUE ||
+                            (decInfo.presentationTimeUs - lastEncodedPtsUs) >= (minFrameIntervalUs - 2_000L)
+                        if (decInfo.size > 0 && keepFrame) {
                             val decodedImage = try {
                                 decoder.getOutputImage(outIdx)
                             } catch (_: Exception) { null }
                             if (decodedImage != null) {
+                                lastEncodedPtsUs = decInfo.presentationTimeUs
                                 val upright = try {
                                     yuv420ImageToUprightBitmap(decodedImage, rotationDeg)
                                 } finally {
@@ -456,8 +510,15 @@ object ObscuraVideoProcessor {
                 outputFile = outputMp4,
                 moveMoovToFront = ZverPrefs.isMp4FaststartEnabled(context)
             )
-            if (!sanitized) {
-                rawTempMp4.copyTo(outputMp4, overwrite = true)
+            if (!sanitized || !outputMp4.exists() || outputMp4.length() <= 0L) {
+                try { if (outputMp4.exists()) outputMp4.delete() } catch (_: Exception) {}
+                return VideoProcessResult(
+                    success = false,
+                    outputFile = outputMp4,
+                    framesProcessed = framesProcessed,
+                    hasAudio = outAudioTrack >= 0,
+                    detailRu = "Видео не прошло очистку метаданных (fail-closed, файл не сохранён)"
+                )
             }
             onProgress(1.0f)
 

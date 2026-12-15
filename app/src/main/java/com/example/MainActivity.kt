@@ -78,8 +78,19 @@ class MainActivity : ComponentActivity() {
                 return
             }
             if (onVolumeShutterTrigger == null) {
-                pendingAction = action
-                return
+                when (action) {
+                    AutomationRouter.AutomationAction.CapturePhoto,
+                    AutomationRouter.AutomationAction.ToggleVideo,
+                    is AutomationRouter.AutomationAction.ToggleTorch,
+                    is AutomationRouter.AutomationAction.SetSentinelArmed -> {
+                        // Never queue kinetic camera/hardware actions while locked or unbound.
+                        return
+                    }
+                    else -> {
+                        pendingAction = action
+                        return
+                    }
+                }
             }
             executeActionNow(context, action)
         }
@@ -89,6 +100,12 @@ class MainActivity : ComponentActivity() {
             pendingAction = null
             executeActionNow(context, act)
         }
+
+        internal fun clearPendingActionForTest() {
+            pendingAction = null
+        }
+
+        internal fun hasPendingActionForTest(): Boolean = pendingAction != null
 
         private fun executeActionNow(context: android.content.Context, action: AutomationRouter.AutomationAction) {
             when (action) {
@@ -138,6 +155,7 @@ class MainActivity : ComponentActivity() {
 
     private val externalCommandReceiver = object : android.content.BroadcastReceiver() {
         override fun onReceive(context: android.content.Context?, intent: Intent?) {
+            if (!AutomationRouter.isAuthorizedBroadcast(this@MainActivity, intent)) return
             val action = AutomationRouter.parseBroadcastIntent(intent) ?: return
             dispatchOrQueueAction(this@MainActivity, action)
         }
@@ -261,6 +279,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         applyScreenCapturePolicy()
+        CamouflageManager.syncTaskDescription(this)
         lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
             GhostCryptoVault.shredEphemeralShareFiles(this@MainActivity)
             GhostCryptoVault.shredOrphanedVideoTemps(this@MainActivity, minAgeMs = 15_000L)
@@ -275,7 +294,9 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleCustomUri(intent: Intent?) {
-        val action = AutomationRouter.parseCustomUri(intent?.data) ?: return
+        val uri = intent?.data ?: return
+        if (!AutomationRouter.isAuthorizedUri(this, uri)) return
+        val action = AutomationRouter.parseCustomUri(uri) ?: return
         dispatchOrQueueAction(this, action)
     }
 
@@ -308,8 +329,8 @@ class MainActivity : ComponentActivity() {
                 val topFrames = throwable.stackTrace.take(3).joinToString(" <- ") {
                     "${it.className.substringAfterLast('.')}.${it.methodName}:${it.lineNumber}"
                 }
-                val summary = "[${thread.name}] ${throwable.javaClass.simpleName}: ${throwable.message.orEmpty()} @ $topFrames"
-                ZverPrefs.recordLastCrashBreadcrumb(appCtx, summary)
+                val rawSummary = "[${thread.name}] ${throwable.javaClass.simpleName}: ${throwable.message.orEmpty()} @ $topFrames"
+                ZverPrefs.recordLastCrashBreadcrumb(appCtx, ZverPrefs.sanitizeCrashSummary(rawSummary))
             } catch (_: Throwable) {}
             prev?.uncaughtException(thread, throwable)
         }
@@ -325,9 +346,11 @@ class MainActivity : ComponentActivity() {
                 setRecentsScreenshotEnabled(false)
             } catch (_: Throwable) {}
         }
+        CamouflageManager.syncTaskDescription(this)
 
-        // Enforce Dead-Man Switch before presenting any UI
+        // Enforce incomplete Duress journal & Dead-Man Switch before presenting any UI
         try {
+            GhostCryptoVault.completePendingDuressWipeIfAny(this)
             GhostCryptoVault.checkDeadManSwitch(this)
         } catch (_: Throwable) {}
 

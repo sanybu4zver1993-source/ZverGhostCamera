@@ -78,6 +78,13 @@ private enum class ObscuraDeckTab(val labelRu: String) {
     EFFECTS("🎨 ЦВЕТ И ПИКСЕЛИ")
 }
 
+private data class RegionDragState(
+    val regionId: String,
+    val handle: OfflinePrivacyEngine.RegionHandle,
+    val originalRect: RectF,
+    val liveRect: RectF
+)
+
 private fun formatDurationMmSs(ms: Long): String {
     val totalSec = (ms.coerceAtLeast(0L) / 1000L).toInt()
     val min = totalSec / 60
@@ -190,8 +197,15 @@ fun PrivacyEditorDialog(
 
     val currentWorkingSource: Bitmap? = if (activeVideoFile != null) videoFrameBitmap else activePhotoBitmap
 
-    val previewBaseBitmap = remember(currentWorkingSource) {
-        currentWorkingSource?.let { OfflinePrivacyEngine.createPreviewBitmap(it, maxDim = 1080) }
+    val previewBaseBitmap by produceState<Bitmap?>(initialValue = null, currentWorkingSource) {
+        val src = currentWorkingSource
+        value = if (src == null || src.isRecycled) {
+            null
+        } else {
+            withContext(Dispatchers.Default) {
+                OfflinePrivacyEngine.createPreviewBitmap(src, maxDim = 1080)
+            }
+        }
     }
 
     // Unified Photo/Video Picker (Android Photo Picker — zero storage permissions)
@@ -305,13 +319,15 @@ fun PrivacyEditorDialog(
     var canvasSize by remember { mutableStateOf(IntSize.Zero) }
     var dragStart by remember { mutableStateOf<Offset?>(null) }
     var dragEnd by remember { mutableStateOf<Offset?>(null) }
-    var movingRegionId by remember { mutableStateOf<String?>(null) }
-    var activeDragHandle by remember { mutableStateOf(OfflinePrivacyEngine.RegionHandle.NONE) }
-    var movingOriginalRect by remember { mutableStateOf<RectF?>(null) }
-    var movingLiveRect by remember { mutableStateOf<RectF?>(null) }
+    var activeDrag by remember { mutableStateOf<RegionDragState?>(null) }
     val latestRegions by rememberUpdatedState(regions)
     val latestSelectedId by rememberUpdatedState(selectedRegionId)
     val latestWorkingSource by rememberUpdatedState(currentWorkingSource)
+    val videoExportCancelFlag = remember { java.util.concurrent.atomic.AtomicBoolean(false) }
+    var force720pVideo by remember(activeVideoFile) { mutableStateOf(false) }
+    val videoRecommendation = remember(videoInfo) {
+        videoInfo?.let { ObscuraVideoProcessor.recommendExportSettings(it) }
+    }
 
     // Smooth off-thread preview rendering on bounded previewBaseBitmap; full-res runs on Save/Share.
     LaunchedEffect(
@@ -360,14 +376,15 @@ fun PrivacyEditorDialog(
     }
 
     DisposableEffect(previewBaseBitmap) {
+        val base = previewBaseBitmap
         onDispose {
-            if (previewBaseBitmap != null &&
-                previewBaseBitmap !== sourceBitmap &&
-                previewBaseBitmap !== activePhotoBitmap &&
-                previewBaseBitmap !== videoFrameBitmap &&
-                !previewBaseBitmap.isRecycled
+            if (base != null &&
+                base !== sourceBitmap &&
+                base !== activePhotoBitmap &&
+                base !== videoFrameBitmap &&
+                !base.isRecycled
             ) {
-                previewBaseBitmap.recycle()
+                base.recycle()
             }
         }
     }
@@ -482,6 +499,10 @@ fun PrivacyEditorDialog(
     suspend fun renderFinalVideoFile(): ObscuraVideoProcessor.VideoProcessResult? {
         val vf = activeVideoFile ?: return null
         val outMp4 = File(GhostCryptoVault.getVideoStageDir(context), "obscura_out_${System.currentTimeMillis()}.mp4")
+        val rec = videoRecommendation
+        val chosenLongSide = if (force720pVideo || rec == null) 720 else rec.maxLongSide
+        val chosenFps = if (force720pVideo || rec == null) 24 else rec.targetFps
+        videoExportCancelFlag.set(false)
         videoExportProgress = 0.02f
         val res = withContext(Dispatchers.Default) {
             ObscuraVideoProcessor.processVideoOffline(
@@ -495,7 +516,9 @@ fun PrivacyEditorDialog(
                 maskScale = maskScale,
                 customMaskBitmap = customMaskBitmap,
                 fullFrameConfig = fullFrameConfig,
-                maxLongSide = 720,
+                maxLongSide = chosenLongSide,
+                targetFps = chosenFps,
+                isCancelled = { videoExportCancelFlag.get() },
                 onProgress = { p -> videoExportProgress = p }
             )
         }
@@ -576,12 +599,69 @@ fun PrivacyEditorDialog(
                         trackColor = EdSurface,
                         modifier = Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp))
                     )
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Обработка видео: ${(prog * 100).toInt()}%",
+                            color = EdGreen,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 9.sp
+                        )
+                        TextButton(
+                            onClick = {
+                                videoExportCancelFlag.set(true)
+                                statusText = "Отмена обработки видео..."
+                            },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                            modifier = Modifier.heightIn(min = 32.dp).testTag("obscura_cancel_video_export_btn")
+                        ) {
+                            Text("ОТМЕНИТЬ", color = EdRed, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 9.5.sp)
+                        }
+                    }
+                }
+            }
+
+            if (activeVideoFile != null && videoRecommendation != null && videoExportProgress == null) {
+                val rec = videoRecommendation
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 4.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(if (rec.isLongClipWarning) EdAmber.copy(alpha = 0.12f) else EdSurface)
+                        .border(1.dp, if (rec.isLongClipWarning) EdAmber.copy(alpha = 0.55f) else EdBorder, RoundedCornerShape(6.dp))
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Text(
-                        text = "Обработка видео: ${(prog * 100).toInt()}%",
-                        color = EdGreen,
+                        text = if (force720pVideo) "Экспорт: 720p • 24 fps (макс. качество)" else "Режим: ${rec.labelRu}",
+                        color = if (rec.isLongClipWarning && !force720pVideo) EdAmber else EdCyan,
                         fontFamily = FontFamily.Monospace,
-                        fontSize = 9.sp
+                        fontSize = 9.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
                     )
+                    if (rec.maxLongSide < 720 || rec.targetFps < 24) {
+                        Text(
+                            text = if (force720pVideo) "АВТО" else "720p",
+                            color = EdGreen,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 9.sp,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(EdBlack)
+                                .border(1.dp, EdGreen.copy(alpha = 0.6f), RoundedCornerShape(4.dp))
+                                .clickable { force720pVideo = !force720pVideo }
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                                .testTag("obscura_video_preset_toggle")
+                        )
+                    }
                 }
             }
 
@@ -900,55 +980,52 @@ fun PrivacyEditorDialog(
 
                                 if (hitWithHandle != null) {
                                     val (hit, handle) = hitWithHandle
-                                    movingRegionId = hit.id
                                     selectedRegionId = hit.id
-                                    activeDragHandle = handle
-                                    movingOriginalRect = RectF(hit.rect)
-                                    movingLiveRect = RectF(hit.rect)
+                                    activeDrag = RegionDragState(
+                                        regionId = hit.id,
+                                        handle = handle,
+                                        originalRect = RectF(hit.rect),
+                                        liveRect = RectF(hit.rect)
+                                    )
                                     statusText = if (handle == OfflinePrivacyEngine.RegionHandle.BODY) {
                                         "Перемещение зоны..."
                                     } else {
                                         "Изменение размера рамки..."
                                     }
                                 } else {
-                                    movingRegionId = null
-                                    activeDragHandle = OfflinePrivacyEngine.RegionHandle.NONE
-                                    movingOriginalRect = null
-                                    movingLiveRect = null
+                                    activeDrag = null
                                 }
                             },
                             onDrag = { change, _ ->
                                 change.consume()
                                 dragEnd = change.position
                                 val s = dragStart
-                                val orig = movingOriginalRect
-                                if (s != null && orig != null && activeDragHandle != OfflinePrivacyEngine.RegionHandle.NONE) {
+                                val currentDrag = activeDrag
+                                if (s != null && currentDrag != null && currentDrag.handle != OfflinePrivacyEngine.RegionHandle.NONE) {
                                     val bounds = getDisplayBoxBounds()
                                     val dxNorm = (change.position.x - s.x) / bounds.width().coerceAtLeast(1f)
                                     val dyNorm = (change.position.y - s.y) / bounds.height().coerceAtLeast(1f)
-                                    movingLiveRect = OfflinePrivacyEngine.resizeRegionByHandle(
-                                        orig,
-                                        activeDragHandle,
-                                        dxNorm,
-                                        dyNorm
+                                    activeDrag = currentDrag.copy(
+                                        liveRect = OfflinePrivacyEngine.resizeRegionByHandle(
+                                            currentDrag.originalRect,
+                                            currentDrag.handle,
+                                            dxNorm,
+                                            dyNorm
+                                        )
                                     )
                                 }
                             },
                             onDragEnd = {
-                                val targetMoveId = movingRegionId
-                                val finalMovedRect = movingLiveRect
+                                val finishedDrag = activeDrag
                                 val s = dragStart
                                 val e = dragEnd
                                 dragStart = null
                                 dragEnd = null
-                                movingRegionId = null
-                                activeDragHandle = OfflinePrivacyEngine.RegionHandle.NONE
-                                movingOriginalRect = null
-                                movingLiveRect = null
+                                activeDrag = null
 
-                                if (targetMoveId != null && finalMovedRect != null) {
+                                if (finishedDrag != null) {
                                     regions = regions.map { reg ->
-                                        if (reg.id == targetMoveId) reg.copy(rect = finalMovedRect) else reg
+                                        if (reg.id == finishedDrag.regionId) reg.copy(rect = finishedDrag.liveRect) else reg
                                     }
                                     statusText = "Зона обновлена (всего ${regions.size}; тап — выбрать)"
                                 } else if (s != null && e != null && latestWorkingSource != null) {
@@ -972,10 +1049,7 @@ fun PrivacyEditorDialog(
                             onDragCancel = {
                                 dragStart = null
                                 dragEnd = null
-                                movingRegionId = null
-                                activeDragHandle = OfflinePrivacyEngine.RegionHandle.NONE
-                                movingOriginalRect = null
-                                movingLiveRect = null
+                                activeDrag = null
                             }
                         )
                     },
@@ -993,10 +1067,11 @@ fun PrivacyEditorDialog(
                     // Region outlines + 8 corner/side handles on selected zone
                     Canvas(modifier = Modifier.fillMaxSize()) {
                         val bounds = getDisplayBoxBounds()
+                        val dragSnapshot = activeDrag
                         for (reg in regions) {
-                            val isMovingThis = reg.id == movingRegionId
+                            val isMovingThis = dragSnapshot?.regionId == reg.id
                             val isSelectedThis = reg.id == selectedRegionId
-                            val rRect = if (isMovingThis && movingLiveRect != null) movingLiveRect!! else reg.rect
+                            val rRect = if (isMovingThis && dragSnapshot != null) dragSnapshot.liveRect else reg.rect
                             val rx = bounds.left + rRect.left * bounds.width()
                             val ry = bounds.top + rRect.top * bounds.height()
                             val rw = (rRect.right - rRect.left) * bounds.width()
@@ -1058,7 +1133,7 @@ fun PrivacyEditorDialog(
 
                         val ds = dragStart
                         val de = dragEnd
-                        if (movingRegionId == null && ds != null && de != null) {
+                        if (dragSnapshot == null && ds != null && de != null) {
                             drawRect(
                                 color = EdRed,
                                 topLeft = Offset(min(ds.x, de.x), min(ds.y, de.y)),

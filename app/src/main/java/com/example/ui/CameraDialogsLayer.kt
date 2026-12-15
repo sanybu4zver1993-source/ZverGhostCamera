@@ -123,7 +123,17 @@ internal fun CameraDialogsLayer(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable { onSelectCamouflage(mode, ruName) }
+                                .clickable {
+                                    if (mode != CamouflageManager.CamouflageMode.ZVER &&
+                                        !com.example.crypto.GhostCryptoVault.isConfigured(context)
+                                    ) {
+                                        onStatusMessage("Сначала задайте ПИН-код входа!")
+                                        onDismissCamouflage()
+                                        onOpenPinSetup()
+                                    } else {
+                                        onSelectCamouflage(mode, ruName)
+                                    }
+                                }
                                 .padding(vertical = 8.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
@@ -144,8 +154,14 @@ internal fun CameraDialogsLayer(
                             .fillMaxWidth()
                             .clickable {
                                 val next = !alwaysCalcGate
-                                alwaysCalcGate = next
-                                com.example.security.ZverPrefs.setAlwaysCalculatorGateEnabled(context, next)
+                                if (next && !com.example.crypto.GhostCryptoVault.isConfigured(context)) {
+                                    onStatusMessage("Сначала задайте ПИН-код входа!")
+                                    onDismissCamouflage()
+                                    onOpenPinSetup()
+                                } else {
+                                    alwaysCalcGate = next
+                                    com.example.security.ZverPrefs.setAlwaysCalculatorGateEnabled(context, next)
+                                }
                             }
                             .padding(vertical = 4.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -168,8 +184,14 @@ internal fun CameraDialogsLayer(
                         androidx.compose.material3.Switch(
                             checked = alwaysCalcGate,
                             onCheckedChange = { next ->
-                                alwaysCalcGate = next
-                                com.example.security.ZverPrefs.setAlwaysCalculatorGateEnabled(context, next)
+                                if (next && !com.example.crypto.GhostCryptoVault.isConfigured(context)) {
+                                    onStatusMessage("Сначала задайте ПИН-код входа!")
+                                    onDismissCamouflage()
+                                    onOpenPinSetup()
+                                } else {
+                                    alwaysCalcGate = next
+                                    com.example.security.ZverPrefs.setAlwaysCalculatorGateEnabled(context, next)
+                                }
                             }
                         )
                     }

@@ -24,6 +24,7 @@ object Mp4Sanitizer {
 
     private val STRIPPED_TOP_BOXES = setOf("udta", "meta", "free", "skip", "uuid")
     private val STRIPPED_MOOV_CHILDREN = setOf("udta", "meta", "free", "skip", "uuid")
+    private val REJECTED_FRAGMENTED_BOXES = setOf("moof", "sidx", "mfra")
 
     private const val MAX_IN_MEMORY_SANITIZE_BYTES = 48L * 1024L * 1024L
 
@@ -44,6 +45,10 @@ object Mp4Sanitizer {
                 }
                 val bytes = FileInputStream(inputFile).use { it.readBytes() }
                 val clean = sanitizeMp4Bytes(bytes, moveMoovToFront = moveMoovToFront)
+                if (!auditMp4(clean).isClean) {
+                    try { if (outputFile.exists()) outputFile.delete() } catch (_: Exception) {}
+                    return false
+                }
                 FileOutputStream(outputFile).use { fos ->
                     fos.write(clean)
                     fos.fd.sync()
@@ -72,7 +77,10 @@ object Mp4Sanitizer {
     ): ByteArray {
         val topBoxes = parseBoxes(data, 0, data.size)
         if (topBoxes.none { it.type == "ftyp" } || topBoxes.none { it.type == "moov" }) {
-            return data
+            throw java.io.IOException("Invalid MP4 structure: missing ftyp or moov")
+        }
+        if (topBoxes.any { it.type in REJECTED_FRAGMENTED_BOXES }) {
+            throw java.io.IOException("Fragmented MP4 is not supported for deterministic metadata sanitization")
         }
 
         // Compute original mdat start offset
@@ -87,7 +95,7 @@ object Mp4Sanitizer {
         val filteredTop = topBoxes.filter { it.type !in STRIPPED_TOP_BOXES }
         val rawMoovIdx = filteredTop.indexOfFirst { it.type == "moov" }
         val rawMdatIdx = filteredTop.indexOfFirst { it.type == "mdat" }
-        if (rawMoovIdx < 0) return data
+        if (rawMoovIdx < 0) throw java.io.IOException("Invalid MP4 structure: moov lost during filter")
 
         // Optional Faststart: relocate moov atom before mdat (immediately after ftyp)
         val orderedTop = if (moveMoovToFront && rawMdatIdx >= 0 && rawMoovIdx > rawMdatIdx) {
@@ -107,12 +115,12 @@ object Mp4Sanitizer {
         // Build tentative moov (with delta=0) to know its exact sanitized byte length
         val rawMoovPayload = orderedTop[moovIdx].payload
         val preliminaryMoovPayload = rewriteMoov(rawMoovPayload, 0L)
-        val preliminaryMoovSize = 8L + preliminaryMoovPayload.size
+        val preliminaryMoovSize = boxEncodedSize(preliminaryMoovPayload.size)
 
         var newMdatOffset = 0L
         for (i in orderedTop.indices) {
             if (i == mdatIdx) break
-            newMdatOffset += if (i == moovIdx) preliminaryMoovSize else (8L + orderedTop[i].payload.size)
+            newMdatOffset += if (i == moovIdx) preliminaryMoovSize else boxEncodedSize(orderedTop[i].payload.size)
         }
 
         val chunkOffsetDelta = if (origMdatOffset >= 0 && mdatIdx >= 0) {
@@ -133,8 +141,15 @@ object Mp4Sanitizer {
             val payload = if (i == moovIdx) finalMoovPayload else box.payload
             writeBox(out, box.type, payload)
         }
-        return out.toByteArray()
+        val result = out.toByteArray()
+        val audit = auditMp4(result)
+        if (!audit.isClean) {
+            throw java.io.IOException("MP4 post-sanitize audit failed: ${audit.metadataBytes}B remaining")
+        }
+        return result
     }
+
+    private fun boxEncodedSize(payloadLen: Int): Long = 8L + payloadLen.toLong()
 
     fun auditMp4(bytes: ByteArray): ExifStripper.AuditReport {
         val boxes = parseBoxes(bytes, 0, bytes.size)
@@ -185,10 +200,12 @@ object Mp4Sanitizer {
         val out = ByteArrayOutputStream(moovPayload.size)
         for (child in children) {
             if (child.type in STRIPPED_MOOV_CHILDREN) continue
+            if (child.type == "mvex") {
+                throw java.io.IOException("Fragmented MP4 mvex is unsupported")
+            }
             val rewrittenPayload = when (child.type) {
                 "mvhd" -> zeroFullBoxTimestamps(child.payload)
                 "trak" -> rewriteContainerBox(child.payload, chunkDelta)
-                "mvex" -> child.payload
                 else -> child.payload
             }
             writeBox(out, child.type, rewrittenPayload)
@@ -241,7 +258,10 @@ object Mp4Sanitizer {
         for (i in 0 until count) {
             val pos = 8 + i * 4
             val oldOff = buf.getInt(pos).toLong() and 0xFFFFFFFFL
-            val newOff = (oldOff + delta).coerceAtLeast(0L)
+            val newOff = oldOff + delta
+            if (newOff < 0L || newOff > 0xFFFFFFFFL) {
+                throw java.io.IOException("MP4 stco offset overflow after shifting: $newOff")
+            }
             buf.putInt(pos, newOff.toInt())
         }
         return copy
@@ -272,6 +292,15 @@ object Mp4Sanitizer {
                 val payload = data.copyOfRange(p + 8, end)
                 list.add(Mp4Box(type, payload, p.toLong()))
                 break
+            }
+            if (size == 1L) {
+                if (p + 16 > end) break
+                val largeSize = ByteBuffer.wrap(data, p + 8, 8).order(ByteOrder.BIG_ENDIAN).long
+                if (largeSize < 16L || p.toLong() + largeSize > end.toLong()) break
+                val payload = data.copyOfRange(p + 16, (p.toLong() + largeSize).toInt())
+                list.add(Mp4Box(type, payload, p.toLong()))
+                p = (p.toLong() + largeSize).toInt()
+                continue
             }
             if (size < 8 || p + size > end) break
             val payload = data.copyOfRange(p + 8, (p + size).toInt())

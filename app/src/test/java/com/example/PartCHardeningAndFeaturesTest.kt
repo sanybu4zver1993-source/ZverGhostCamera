@@ -287,11 +287,20 @@ class PartCHardeningAndFeaturesTest {
         assertFalse(unlocked)
         composeTestRule.onNodeWithText("Проверка...").assertDoesNotExist()
 
-        // Default unconfigured unlock sequence: AC -> 1337 -> =
+        // Hardcoded 1337 bypass removed: unconfigured vault must NEVER unlock via 1337
         listOf("AC", "1", "3", "3", "7", "=").forEach { key ->
             composeTestRule.onNodeWithTag("calc_btn_$key").performClick()
         }
-        composeTestRule.waitUntil(timeoutMillis = 3_000L) { unlocked }
+        composeTestRule.waitForIdle()
+        assertFalse(unlocked)
+
+        // Real configured PIN unlocks cleanly via DecoyCalculatorScreen
+        GhostCryptoVault.setupVaultPins(context, "4242".toCharArray(), null, null)
+        GhostCryptoVault.lockSession()
+        listOf("AC", "4", "2", "4", "2", "=").forEach { key ->
+            composeTestRule.onNodeWithTag("calc_btn_$key").performClick()
+        }
+        composeTestRule.waitUntil(timeoutMillis = 5_000L) { unlocked }
         assertTrue(unlocked)
     }
 }

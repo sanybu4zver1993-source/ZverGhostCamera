@@ -661,6 +661,7 @@ private fun VaultDiskFileRow(
     }
     val sizeKb = remember(file) { file.length() / 1024 }
     val isVideo = remember(file) { GhostCryptoVault.isVideoFile(file) }
+    val isQuarantined = remember(file) { GhostCryptoVault.isQuarantinedVideoFile(file) }
     val isGcf3 = remember(file) { GhostCryptoVault.isGcf3File(file) }
     val isGcf2 = remember(file) { GhostCryptoVault.isGcf2File(file) }
     val ttlText = meta?.takeIf { it.hasTtl() }?.formatRemainingRu() ?: ""
@@ -669,7 +670,15 @@ private fun VaultDiskFileRow(
             .fillMaxWidth()
             .padding(vertical = 3.dp)
             .background(VaultTheme.Surface, RoundedCornerShape(6.dp))
-            .border(1.dp, if (ttlText.isNotEmpty()) VaultTheme.Amber.copy(alpha = 0.5f) else VaultTheme.Border, RoundedCornerShape(6.dp))
+            .border(
+                1.dp,
+                when {
+                    isQuarantined -> VaultTheme.Red.copy(alpha = 0.7f)
+                    ttlText.isNotEmpty() -> VaultTheme.Amber.copy(alpha = 0.5f)
+                    else -> VaultTheme.Border
+                },
+                RoundedCornerShape(6.dp)
+            )
             .clickable(onClick = onOpen)
             .padding(10.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -685,8 +694,12 @@ private fun VaultDiskFileRow(
             Spacer(modifier = Modifier.width(8.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = if (isVideo) "🎥 ${file.name}" else "📸 ${file.name}",
-                    color = Color.White,
+                    text = when {
+                        isQuarantined -> "⚠ ${file.name} (КАРАНТИН)"
+                        isVideo -> "🎥 ${file.name}"
+                        else -> "📸 ${file.name}"
+                    },
+                    color = if (isQuarantined) VaultTheme.Amber else Color.White,
                     fontFamily = FontFamily.Monospace,
                     fontSize = 11.sp,
                     maxLines = 1,
@@ -697,10 +710,11 @@ private fun VaultDiskFileRow(
                     isGcf2 -> "GCF2-ПОТОК"
                     else -> "GCF1"
                 }
+                val quarantinePart = if (isQuarantined) " | НЕ ОЧИЩЕН (ЭКСПОРТ ЗАПРЕЩЁН)" else ""
                 val ttlPart = if (ttlText.isNotEmpty()) " | ⏳$ttlText" else ""
                 Text(
-                    text = "$dateStr | $sizeKb КБ | $containerLabel$ttlPart",
-                    color = if (ttlText.isNotEmpty()) VaultTheme.Amber else VaultTheme.Muted,
+                    text = "$dateStr | $sizeKb КБ | $containerLabel$quarantinePart$ttlPart",
+                    color = if (isQuarantined || ttlText.isNotEmpty()) VaultTheme.Amber else VaultTheme.Muted,
                     fontFamily = FontFamily.Monospace,
                     fontSize = 9.sp
                 )

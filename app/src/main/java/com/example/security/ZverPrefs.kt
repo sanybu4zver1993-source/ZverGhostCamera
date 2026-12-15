@@ -1,7 +1,17 @@
 package com.example.security
 
 import android.content.Context
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
 import com.example.camera.ExifStripper
+import java.security.KeyStore
+import java.security.MessageDigest
+import java.security.SecureRandom
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
 
 /**
  * ZverPrefs:
@@ -55,6 +65,24 @@ object ZverPrefs {
     private const val KEY_ZVB2_PQ_ENABLED = "zvb2_pq_enabled"
     private const val KEY_ZVB2_PEER_XWING_PK = "zvb2_peer_xwing_pk"
     private const val KEY_ALWAYS_CALCULATOR_GATE = "always_calculator_gate_enabled"
+    private const val KEY_AUTOMATION_ENABLED = "external_automation_enabled"
+    private const val KEY_AUTOMATION_TOKEN_CT = "automation_token_ct"
+    private const val KEY_AUTOMATION_TOKEN_IV = "automation_token_iv"
+    private const val KEY_ALIAS_AUTOMATION_TOKEN = "ks_zver_automation_token"
+    private const val ANDROID_KEYSTORE = "AndroidKeyStore"
+    private const val AES_GCM = "AES/GCM/NoPadding"
+
+    @Volatile
+    internal var testTokenAesKeyProvider: ((String) -> SecretKey)? = null
+
+    private val tokenRandom = SecureRandom()
+    private val pathScrubRegex = Regex("""/(?:data|storage|sdcard|mnt|system|vendor)/[^\s,;:\)\]"']+""")
+    private val googleKeyRegex = Regex("""AIza[0-9A-Za-z_-]{12,}""")
+    private val prefixedSecretRegex = Regex("""\b(?:sk|rk|pk|gsk|xai|nvapi|hf)[_-][0-9A-Za-z_-]{10,}\b""")
+    private val keyValueSecretRegex = Regex(
+        """(?i)\b(token|api[_-]?key|secret|pin|password|authorization|bearer)\b\s*([=:\s]+)\s*([^\s&;,\)\]"']+)"""
+    )
+    private val longOpaqueBlobRegex = Regex("""\b[A-Za-z0-9+/=_-]{32,}\b""")
 
     enum class VolumeKeyAction(val labelRu: String) {
         SHUTTER_OR_VIDEO("Кадр / Видео"),
@@ -344,9 +372,22 @@ object ZverPrefs {
             .apply()
     }
 
+    fun sanitizeCrashSummary(raw: String): String {
+        var scrubbed = raw
+            .replace(pathScrubRegex, "<path>")
+            .replace(googleKeyRegex, "AIza***")
+            .replace(prefixedSecretRegex, "<key>")
+            .replace(keyValueSecretRegex) { m -> "${m.groupValues[1]}${m.groupValues[2]}<redacted>" }
+        scrubbed = scrubbed.replace(longOpaqueBlobRegex) { m ->
+            val v = m.value
+            if (v.contains('.') || v.contains("Exception") || v.contains("Error")) v else "<secret>"
+        }
+        return scrubbed.take(360)
+    }
+
     fun recordLastCrashBreadcrumb(context: Context, summary: String) {
         try {
-            val safe = summary.take(360)
+            val safe = sanitizeCrashSummary(summary)
             context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 .edit()
                 .putString(KEY_LAST_CRASH_BREADCRUMB, safe)
@@ -526,5 +567,94 @@ object ZverPrefs {
     fun setAlwaysCalculatorGateEnabled(context: Context, enabled: Boolean) {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit().putBoolean(KEY_ALWAYS_CALCULATOR_GATE, enabled).apply()
+    }
+
+    fun isExternalAutomationEnabled(context: Context): Boolean =
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_AUTOMATION_ENABLED, false)
+
+    fun setExternalAutomationEnabled(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit().putBoolean(KEY_AUTOMATION_ENABLED, enabled).apply()
+    }
+
+    private fun getOrCreateAutomationAesKey(): SecretKey {
+        testTokenAesKeyProvider?.let { return it(KEY_ALIAS_AUTOMATION_TOKEN) }
+        val ks = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+        (ks.getKey(KEY_ALIAS_AUTOMATION_TOKEN, null) as? SecretKey)?.let { return it }
+        val kg = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
+        val spec = KeyGenParameterSpec.Builder(
+            KEY_ALIAS_AUTOMATION_TOKEN,
+            KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
+        )
+            .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+            .setKeySize(256)
+            .build()
+        kg.init(spec)
+        return kg.generateKey()
+    }
+
+    fun peekAutomationTokenIfPresent(context: Context): String? {
+        return try {
+            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val ctB64 = prefs.getString(KEY_AUTOMATION_TOKEN_CT, null) ?: return null
+            val ivB64 = prefs.getString(KEY_AUTOMATION_TOKEN_IV, null) ?: return null
+            val ct = Base64.decode(ctB64, Base64.NO_WRAP)
+            val iv = Base64.decode(ivB64, Base64.NO_WRAP)
+            val key = getOrCreateAutomationAesKey()
+            val cipher = Cipher.getInstance(AES_GCM)
+            cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, iv))
+            val plain = cipher.doFinal(ct)
+            String(plain, Charsets.UTF_8).takeIf { it.isNotBlank() }
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    fun getOrCreateAutomationToken(context: Context): String? {
+        peekAutomationTokenIfPresent(context)?.let { return it }
+        return rotateAutomationToken(context)
+    }
+
+    fun rotateAutomationToken(context: Context): String? {
+        return try {
+            val raw = ByteArray(32)
+            tokenRandom.nextBytes(raw)
+            val token = Base64.encodeToString(raw, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
+            val key = getOrCreateAutomationAesKey()
+            val cipher = Cipher.getInstance(AES_GCM)
+            cipher.init(Cipher.ENCRYPT_MODE, key)
+            val ct = cipher.doFinal(token.toByteArray(Charsets.UTF_8))
+            val iv = cipher.iv
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putString(KEY_AUTOMATION_TOKEN_CT, Base64.encodeToString(ct, Base64.NO_WRAP))
+                .putString(KEY_AUTOMATION_TOKEN_IV, Base64.encodeToString(iv, Base64.NO_WRAP))
+                .apply()
+            token
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    fun revokeAutomationToken(context: Context) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_AUTOMATION_ENABLED, false)
+            .remove(KEY_AUTOMATION_TOKEN_CT)
+            .remove(KEY_AUTOMATION_TOKEN_IV)
+            .apply()
+    }
+
+    fun verifyAutomationToken(context: Context, candidate: String?): Boolean {
+        if (!isExternalAutomationEnabled(context)) return false
+        val clean = candidate?.trim().orEmpty()
+        if (clean.isEmpty()) return false
+        val expected = peekAutomationTokenIfPresent(context) ?: return false
+        return MessageDigest.isEqual(
+            expected.toByteArray(Charsets.UTF_8),
+            clean.toByteArray(Charsets.UTF_8)
+        )
     }
 }

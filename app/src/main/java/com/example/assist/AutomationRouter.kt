@@ -19,6 +19,8 @@ object AutomationRouter {
     const val ACTION_ARM_SENTINEL = "com.example.camera.ARM_SENTINEL"
     const val ACTION_SET_MODE = "com.example.camera.SET_MODE"
     const val ACTION_PANIC_LOCK = "com.example.camera.PANIC_LOCK"
+    const val EXTRA_TOKEN = "token"
+    const val QUERY_TOKEN = "token"
 
     val ALLOWED_CAMERA_MODES = setOf("PHOTO", "VIDEO", "NIGHT", "VISOR", "SENTINEL", "DOCUMENTS")
 
@@ -41,6 +43,22 @@ object AutomationRouter {
         val macroDroid: Boolean,
         val orbot: Boolean
     )
+
+    fun isAuthorizedUri(context: Context, uri: Uri?): Boolean {
+        if (uri == null || uri.scheme?.lowercase() != "zver") return false
+        return com.example.security.ZverPrefs.verifyAutomationToken(
+            context,
+            uri.getQueryParameter(QUERY_TOKEN)
+        )
+    }
+
+    fun isAuthorizedBroadcast(context: Context, intent: Intent?): Boolean {
+        if (intent?.action == null) return false
+        return com.example.security.ZverPrefs.verifyAutomationToken(
+            context,
+            intent.getStringExtra(EXTRA_TOKEN)
+        )
+    }
 
     fun parseCustomUri(uri: Uri?): AutomationAction? {
         if (uri == null || uri.scheme?.lowercase() != "zver") return null
