@@ -35,8 +35,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.assist.AiProvider
+import com.example.assist.AiProviderCatalog
 import com.example.assist.ByokManager
 import com.example.assist.GeminiByokClient
+import com.example.assist.VikaRolePreset
 import com.example.camera.VideoKeyframeExtractor
 import com.example.privacy.LocalSymbiosisCvEngine
 import com.example.security.SecureClipboard
@@ -82,6 +85,14 @@ internal data class VikaStagedPreviewState(
 @Composable
 internal fun ColumnScope.VikaTasksTabContent(
     context: Context,
+    activeProvider: AiProvider,
+    configuredProviders: Set<AiProvider>,
+    selectedModel: String,
+    discoveredModels: List<ByokManager.DiscoveredModel>,
+    activeRole: VikaRolePreset,
+    onSelectProvider: (AiProvider) -> Unit,
+    onSelectModel: (String) -> Unit,
+    onSelectRole: (VikaRolePreset) -> Unit,
     hasKey: Boolean,
     isOnlineNow: Boolean,
     hasMediaSource: Boolean,
@@ -131,7 +142,7 @@ internal fun ColumnScope.VikaTasksTabContent(
                     fontSize = 10.sp
                 )
                 Text(
-                    text = if (!isOnlineNow) "Сеть не нужна — жми чип снизу" else "Работают без ключа; ключ — для облака",
+                    text = if (!isOnlineNow) "Сеть не нужна — жми чип снизу" else "Работают без ключа; ключ ${activeProvider.shortBadge} — для облака",
                     color = Color.White,
                     fontSize = 9.sp,
                     maxLines = 1,
@@ -152,6 +163,19 @@ internal fun ColumnScope.VikaTasksTabContent(
         }
         Spacer(modifier = Modifier.height(6.dp))
     }
+
+    VikaCompactAiSelectorStrip(
+        activeProvider = activeProvider,
+        configuredProviders = configuredProviders,
+        hasActiveKey = hasKey,
+        selectedModel = selectedModel,
+        discoveredModels = discoveredModels,
+        activeRole = activeRole,
+        onSelectProvider = onSelectProvider,
+        onSelectModel = onSelectModel,
+        onSelectRole = onSelectRole
+    )
+    Spacer(modifier = Modifier.height(6.dp))
 
     if (externalVideoFile != null) {
         VikaVideoModeSelectorRow(
@@ -704,6 +728,7 @@ private fun VikaVideoPreviewBar(externalVideoFile: File) {
 @Composable
 internal fun ColumnScope.VikaAnalyticsTabContent(
     localSnap: VaultAnalytics.LocalAnalyticsSnapshot,
+    activeProvider: AiProvider,
     selectedModel: String,
     discoveredModelsCount: Int,
     aiStats: ByokManager.AiSessionStats,
@@ -794,7 +819,7 @@ internal fun ColumnScope.VikaAnalyticsTabContent(
         ) {
             Text("⚡ ОБЛАЧНАЯ СЕССИЯ", color = TabCyan, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 12.sp)
             Spacer(modifier = Modifier.height(6.dp))
-            Text("• Модель: $selectedModel (доступно по ключу: $discoveredModelsCount)", color = Color.White, fontSize = 11.sp)
+            Text("• Провайдер: ${activeProvider.displayName} • Модель: $selectedModel (с ключа: $discoveredModelsCount)", color = Color.White, fontSize = 11.sp)
             Text("• Запросы: ${aiStats.queriesCount} (успех: ${aiStats.successCount} / ошибки: ${aiStats.errorCount})", color = TabMuted, fontSize = 11.sp)
             Text("• Токены: ${aiStats.totalTokens} (вход ${aiStats.totalPromptTokens} + выход ${aiStats.totalOutputTokens})", color = TabCyan, fontSize = 11.sp)
             Text("• Последний отклик сети: ${aiStats.lastLatencyMs} мс", color = TabMuted, fontSize = 11.sp)
@@ -856,6 +881,10 @@ internal fun ColumnScope.VikaAnalyticsTabContent(
 @Composable
 internal fun ColumnScope.VikaKeysModelsTabContent(
     context: Context,
+    activeProvider: AiProvider,
+    configuredProviders: Set<AiProvider>,
+    providerEndpoint: String,
+    activeRole: VikaRolePreset,
     hasKey: Boolean,
     isStrongBoxSupported: Boolean,
     isOrbotInstalled: Boolean,
@@ -868,14 +897,18 @@ internal fun ColumnScope.VikaKeysModelsTabContent(
     isFetchingModels: Boolean,
     modelStatusText: String?,
     httpLogs: List<ByokManager.SanitizedHttpLog>,
+    onSelectProvider: (AiProvider) -> Unit,
+    onSelectRole: (VikaRolePreset) -> Unit,
     onTriggerModelDiscovery: (CharArray?) -> Unit,
     onDeleteKey: () -> Unit,
     onStatusMessage: (String) -> Unit
 ) {
     val scope = rememberCoroutineScope()
-    var apiKeyInput by remember { mutableStateOf("") }
-    var manualModelInput by remember { mutableStateOf("") }
-    var modelFilter by remember { mutableStateOf("ALL") }
+    var apiKeyInput by remember(activeProvider) { mutableStateOf("") }
+    var endpointInput by remember(activeProvider, providerEndpoint) { mutableStateOf(providerEndpoint) }
+    var endpointError by remember(activeProvider) { mutableStateOf<String?>(null) }
+    var manualModelInput by remember(activeProvider) { mutableStateOf("") }
+    var modelFilter by remember(activeProvider) { mutableStateOf("ALL") }
     var proxyHostInput by remember(transportConfig.host) { mutableStateOf(transportConfig.host) }
     var proxyPortInput by remember(transportConfig.port) { mutableStateOf(transportConfig.port.toString()) }
     var isProbingProxy by remember { mutableStateOf(false) }
@@ -887,19 +920,93 @@ internal fun ColumnScope.VikaKeysModelsTabContent(
             .verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Text("1. СВОЙ КЛЮЧ ДОСТУПА", color = TabGreen, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+        Text("1. ПРОВАЙДЕР И КЛЮЧ ДОСТУПА", color = TabGreen, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+
+        ProviderTriangleDropdown(
+            activeProvider = activeProvider,
+            configuredProviders = configuredProviders,
+            hasActiveKey = hasKey,
+            buttonTag = "vika_keys_provider_dropdown_btn",
+            compact = false,
+            modifier = Modifier.fillMaxWidth(),
+            onSelectProvider = onSelectProvider
+        )
+
         Text(
-            "Шифруется в хранилище устройства (${if (isStrongBoxSupported) "аппаратный чип" else "защищённая среда"}). Без ключа и сети работают «Малипусики Офлайн» во вкладке Задачи.",
+            "${activeProvider.noteRu}\nКаждый провайдер хранится в отдельном слоте KeyStore (${if (isStrongBoxSupported) "аппаратный чип" else "защищённая среда"}).",
             color = TabMuted,
             fontSize = 10.sp
         )
 
+        if (activeProvider.requiresAccountId || activeProvider.requiresCustomBaseUrl) {
+            val fieldLabel = if (activeProvider.requiresAccountId) {
+                "Account ID Cloudflare (32 hex) или https://.../v1"
+            } else {
+                "Базовый URL OpenAI-совм. API (https://.../v1)"
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                OutlinedTextField(
+                    value = endpointInput,
+                    onValueChange = {
+                        endpointInput = it
+                        endpointError = null
+                    },
+                    label = { Text(fieldLabel, fontSize = 10.sp) },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f).testTag("byok_provider_endpoint_input"),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = TabCyan,
+                        unfocusedBorderColor = TabBorder,
+                        focusedTextColor = Color.White,
+                        unfocusedTextColor = Color.White
+                    )
+                )
+                Button(
+                    onClick = {
+                        val trimmed = endpointInput.trim()
+                        val validation = if (activeProvider == AiProvider.CLOUDFLARE) {
+                            AiProviderCatalog.resolveCloudflareOpenAiBaseUrl(trimmed)
+                        } else {
+                            AiProviderCatalog.validateAndNormalizeBaseUrl(trimmed)
+                        }
+                        validation.onSuccess { validUrl ->
+                            val toSave = if (activeProvider == AiProvider.CLOUDFLARE) trimmed else validUrl
+                            endpointInput = toSave
+                            ByokManager.saveProviderEndpointConfig(context, toSave, activeProvider)
+                            endpointError = null
+                            onStatusMessage("АДРЕС ${activeProvider.shortBadge} СОХРАНЁН")
+                        }.onFailure { err ->
+                            endpointError = err.message ?: "Некорректный адрес API"
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = TabCyan),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.height(48.dp).testTag("byok_provider_endpoint_save_btn")
+                ) {
+                    Text("ОК", color = Color.Black, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold)
+                }
+            }
+            endpointError?.let { errTxt ->
+                Text(errTxt, color = TabRed, fontFamily = FontFamily.Monospace, fontSize = 10.sp)
+            }
+        }
+
         OutlinedTextField(
             value = apiKeyInput,
             onValueChange = { apiKeyInput = it },
-            label = { Text(if (hasKey) "Ключ сохранён (введи новый для замены)" else "Вставь свой ключ от нейросети (AIza...)", fontSize = 11.sp) },
+            label = {
+                Text(
+                    if (hasKey) "Ключ ${activeProvider.shortBadge} сохранён (введи новый для замены)"
+                    else "Вставь ${activeProvider.keyPlaceholder}",
+                    fontSize = 11.sp
+                )
+            },
             singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().testTag("byok_api_key_input"),
             colors = OutlinedTextFieldDefaults.colors(
                 focusedBorderColor = TabCyan,
                 unfocusedBorderColor = TabBorder,
@@ -913,8 +1020,23 @@ internal fun ColumnScope.VikaKeysModelsTabContent(
                 onClick = {
                     val raw = apiKeyInput.trim()
                     if (raw.isNotEmpty()) {
+                        if ((activeProvider.requiresAccountId || activeProvider.requiresCustomBaseUrl) && endpointInput.isNotBlank()) {
+                            val trimmedEp = endpointInput.trim()
+                            val epRes = if (activeProvider == AiProvider.CLOUDFLARE) {
+                                AiProviderCatalog.resolveCloudflareOpenAiBaseUrl(trimmedEp)
+                            } else {
+                                AiProviderCatalog.validateAndNormalizeBaseUrl(trimmedEp)
+                            }
+                            epRes.onSuccess { validUrl ->
+                                ByokManager.saveProviderEndpointConfig(
+                                    context,
+                                    if (activeProvider == AiProvider.CLOUDFLARE) trimmedEp else validUrl,
+                                    activeProvider
+                                )
+                            }
+                        }
                         val chars = raw.toCharArray()
-                        ByokManager.saveKey(context, chars.clone())
+                        ByokManager.saveKey(context, chars.clone(), activeProvider)
                         apiKeyInput = ""
                         onTriggerModelDiscovery(chars)
                     }
@@ -922,7 +1044,7 @@ internal fun ColumnScope.VikaKeysModelsTabContent(
                 enabled = !isFetchingModels && apiKeyInput.isNotBlank(),
                 colors = ButtonDefaults.buttonColors(containerColor = TabGreenDark),
                 shape = RoundedCornerShape(10.dp),
-                modifier = Modifier.weight(1f).height(48.dp)
+                modifier = Modifier.weight(1f).height(48.dp).testTag("byok_save_key_btn")
             ) {
                 Text("СОХРАНИТЬ + МОДЕЛИ", color = Color.White, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 10.sp)
             }
@@ -1136,14 +1258,27 @@ internal fun ColumnScope.VikaKeysModelsTabContent(
 
         HorizontalDivider(color = TabBorder)
 
-        Text("2. ДОСТУПНЫЕ МОДЕЛИ КЛЮЧА (${discoveredModels.size})", color = TabGreen, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+        Text("2. МОДЕЛИ ${activeProvider.shortBadge.uppercase()} (ключ: ${discoveredModels.size})", color = TabGreen, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+
+        ModelTriangleDropdown(
+            activeProvider = activeProvider,
+            selectedModel = selectedModel,
+            discoveredModels = discoveredModels,
+            buttonTag = "vika_keys_model_dropdown_btn",
+            compact = false,
+            modifier = Modifier.fillMaxWidth(),
+            onSelectModel = { mId ->
+                ByokManager.saveModelName(context, mId, activeProvider)
+                onStatusMessage("МОДЕЛЬ: $mId")
+            }
+        )
 
         FlowRow(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            listOf("ALL" to "Все", "FAST" to "Быстрые", "HYDROGEN" to "Водород", "PRO" to "Мощные").forEach { (k, lbl) ->
+            listOf("ALL" to "Все", "FAST" to "Быстрые", "VISION" to "Зрение", "PRO" to "Мощные", "FREE" to "Free").forEach { (k, lbl) ->
                 val sel = modelFilter == k
                 Text(
                     text = lbl,
@@ -1161,12 +1296,18 @@ internal fun ColumnScope.VikaKeysModelsTabContent(
             }
         }
 
-        val filteredModels = remember(discoveredModels, modelFilter) {
-            discoveredModels.filter { m ->
+        val combinedModels = remember(activeProvider, discoveredModels) {
+            val curated = AiProviderCatalog.curatedModelsFor(activeProvider)
+            if (discoveredModels.isEmpty()) curated else (discoveredModels + curated).distinctBy { it.id }
+        }
+        val filteredModels = remember(combinedModels, modelFilter) {
+            combinedModels.filter { m ->
+                val hay = "${m.id} ${m.displayName}".lowercase()
                 when (modelFilter) {
-                    "HYDROGEN" -> m.id.contains("hydrogen", ignoreCase = true) || m.displayName.contains("hydrogen", ignoreCase = true)
-                    "FAST" -> m.id.contains("flash", ignoreCase = true) || m.id.contains("lite", ignoreCase = true)
-                    "PRO" -> m.id.contains("pro", ignoreCase = true)
+                    "FAST" -> hay.contains("flash") || hay.contains("lite") || hay.contains("mini") || hay.contains("haiku") || hay.contains("instant") || hay.contains("8b") || hay.contains("fast") || hay.contains("turbo")
+                    "VISION" -> hay.contains("vision") || hay.contains("vl") || hay.contains("4o") || hay.contains("gemini") || hay.contains("claude") || hay.contains("scout") || hay.contains("maverick") || hay.contains("gpt-4") || hay.contains("llama-3.2")
+                    "PRO" -> hay.contains("pro") || hay.contains("opus") || hay.contains("sonnet") || hay.contains("70b") || hay.contains("405b") || hay.contains("large") || hay.contains("r1")
+                    "FREE" -> hay.contains(":free") || hay.contains("free")
                     else -> true
                 }
             }
@@ -1174,13 +1315,13 @@ internal fun ColumnScope.VikaKeysModelsTabContent(
 
         if (filteredModels.isEmpty()) {
             Text(
-                text = if (hasKey) "Нажми кнопку обновления (↻) чтобы подтянуть модели ключа, либо впиши код модели ниже вручную." else "Список подтянется сразу после ввода ключа.",
+                text = if (hasKey) "По фильтру моделей нет — переключи фильтр или впиши код модели вручную." else "Список подтянется после ввода ключа.",
                 color = TabMuted,
                 fontSize = 10.sp
             )
         } else {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                filteredModels.forEach { m ->
+                filteredModels.take(30).forEach { m ->
                     val isCur = selectedModel == m.id
                     Row(
                         modifier = Modifier
@@ -1189,7 +1330,7 @@ internal fun ColumnScope.VikaKeysModelsTabContent(
                             .background(if (isCur) TabGreen.copy(alpha = 0.16f) else TabCard)
                             .border(1.dp, if (isCur) TabGreen else TabBorder, RoundedCornerShape(10.dp))
                             .clickable {
-                                ByokManager.saveModelName(context, m.id)
+                                ByokManager.saveModelName(context, m.id, activeProvider)
                                 onStatusMessage("МОДЕЛЬ: ${m.id}")
                             }
                             .padding(horizontal = 10.dp, vertical = 8.dp),
@@ -1207,8 +1348,11 @@ internal fun ColumnScope.VikaKeysModelsTabContent(
                             val bananaNote = if (m.displayName.contains("banana", ignoreCase = true)) {
                                 " (название от Google, рабочая модель: ${m.id})"
                             } else ""
+                            val tokInfo = if (m.inputTokenLimit > 0 || m.outputTokenLimit > 0) {
+                                " • вход: ${m.inputTokenLimit / 1000}К / выход: ${m.outputTokenLimit / 1000}К"
+                            } else ""
                             Text(
-                                text = "${m.displayName}$bananaNote • вход: ${m.inputTokenLimit / 1000}К / выход: ${m.outputTokenLimit / 1000}К",
+                                text = "${m.displayName}$bananaNote$tokInfo",
                                 color = TabMuted,
                                 fontSize = 9.sp,
                                 lineHeight = 12.sp
@@ -1244,7 +1388,7 @@ internal fun ColumnScope.VikaKeysModelsTabContent(
                 onClick = {
                     val clean = manualModelInput.trim()
                     if (clean.isNotEmpty()) {
-                        ByokManager.saveModelName(context, clean)
+                        ByokManager.saveModelName(context, clean, activeProvider)
                         manualModelInput = ""
                         onStatusMessage("МОДЕЛЬ ЗАДАНА: $clean")
                     }
@@ -1264,10 +1408,10 @@ internal fun ColumnScope.VikaKeysModelsTabContent(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text("3. ИНСТРУКЦИЯ ВИКИ (ПО УМОЛЧАНИЮ)", color = TabGreen, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+            Text("3. РОЛЬ И ИНСТРУКЦИЯ ВИКИ", color = TabGreen, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 12.sp)
             TextButton(
                 onClick = {
-                    ByokManager.saveCustomPrompt(context, ByokManager.DEFAULT_PROMPT)
+                    ByokManager.selectRolePreset(context, VikaRolePreset.VIKA_BASE)
                     onStatusMessage("ИНСТРУКЦИЯ СБРОШЕНА НА БАЗУ ВИКИ")
                 }
             ) {
@@ -1275,34 +1419,32 @@ internal fun ColumnScope.VikaKeysModelsTabContent(
             }
         }
 
+        RoleTriangleDropdown(
+            activeRole = activeRole,
+            buttonTag = "vika_keys_role_dropdown_btn",
+            compact = false,
+            modifier = Modifier.fillMaxWidth(),
+            onSelectRole = onSelectRole
+        )
+
         FlowRow(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            listOf(
-                "Вика База" to ByokManager.DEFAULT_PROMPT,
-                "🔥 Вика Юмор" to ByokManager.PROMPT_VIKA_TURBO,
-                "Дозор" to ByokManager.PROMPT_SENTINEL,
-                "Утечки" to ByokManager.PROMPT_OSINT,
-                "Текст" to ByokManager.PROMPT_OCR,
-                "Оптика" to ByokManager.PROMPT_FORENSIC,
-                "Аналитик" to ByokManager.PROMPT_ANALYTICS
-            ).forEach { (title, pText) ->
+            VikaRolePreset.values().filter { it != VikaRolePreset.CUSTOM }.forEach { preset ->
+                val isRoleSel = activeRole == preset
                 Text(
-                    text = title,
-                    color = TabCyan,
+                    text = preset.titleRu,
+                    color = if (isRoleSel) Color.Black else TabCyan,
                     fontFamily = FontFamily.Monospace,
                     fontWeight = FontWeight.Bold,
                     fontSize = 10.sp,
                     modifier = Modifier
                         .clip(RoundedCornerShape(8.dp))
-                        .background(TabCyan.copy(alpha = 0.14f))
-                        .border(1.dp, TabCyan.copy(alpha = 0.45f), RoundedCornerShape(8.dp))
-                        .clickable {
-                            ByokManager.saveCustomPrompt(context, pText)
-                            onStatusMessage("ИНСТРУКЦИЯ: $title")
-                        }
+                        .background(if (isRoleSel) TabCyan else TabCyan.copy(alpha = 0.14f))
+                        .border(1.dp, TabCyan.copy(alpha = if (isRoleSel) 1f else 0.45f), RoundedCornerShape(8.dp))
+                        .clickable { onSelectRole(preset) }
                         .padding(horizontal = 10.dp, vertical = 6.dp)
                 )
             }

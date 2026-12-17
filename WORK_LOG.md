@@ -535,7 +535,33 @@
 - **Локальные тесты (`./gradlew :app:testDebugUnitTest`):** `TEST VERIFIED` — **`CLASSES=35 TESTS=178 FAIL=0 ERR=0 SKIP=0`**, включая `PartPZeroSecurityAndFailClosedTest` (**6/6 PASS**) и обновлённый `PartCHardeningAndFeaturesTest` (**5/5 PASS**).
 - **На физическом устройстве Redmi 13C (`23108RN04Y`, Android 15 / HyperOS 2.0):** реальный запуск Termux/MacroDroid с токеном из KeyStore, перерисовка Android Recents и живой экспорт Obscura MP4 — `UNVERIFIED` до проверки на устройстве.
 
+---
 
+## 2026-12-17 — Часть 3 (Part R: Мультипровайдерная «Вика ИИ» — 7 провайдеров, треугольные списки, WebP→JPEG и единый роутинг)
 
+> **Примечание по снимку:** Внешний откат рабочего пространства до начала Части 3 убрал промежуточные правки Части 2 с диска, поэтому Часть 3 выполнена чисто поверх Части 1 (`Часть П`).
 
+### 1. Реализованные изменения
+- **`AiProviderSpec.kt` (новый файл):**
+  - Добавлены протоколы `AiProtocol` (`GEMINI_NATIVE`, `ANTHROPIC_MESSAGES`, `OPENAI_COMPATIBLE`) и 7 провайдеров `AiProvider`: `GEMINI`, `CLAUDE`, `GROQ`, `OPENROUTER`, `NVIDIA`, `CLOUDFLARE`, `CUSTOM_OPENAI` с дефолтными URL, моделями и подсказками форматов ключей.
+  - Добавлены пресеты ролей `VikaRolePreset` (`VIKA_BASE`, `VIKA_TURBO`, `SENTINEL`, `OSINT`, `OCR`, `FORENSIC`, `ANALYTICS`, `CUSTOM`) + автоопределение `detectForPrompt`.
+  - В `AiProviderCatalog` добавлены стартовые списки моделей по каждому провайдеру и строгая валидация URL (`validateAndNormalizeBaseUrl` — только `https://`, `http://` разрешён исключительно для loopback `127.0.0.1` / `localhost` / `[::1]` без пробелов и `userinfo`) и Cloudflare Account ID (`resolveCloudflareOpenAiBaseUrl`).
+- **`ByokManager.kt`:**
+  - Добавлены реактивные `StateFlow`: `activeProviderFlow`, `configuredProvidersFlow`, `providerEndpointFlow`, `activeRoleFlow`.
+  - Разделены алиасы `AndroidKeyStore` (`ks_byok_gemini_creds` сохранён для совместимости, `ks_byok_<id>_creds` для остальных провайдеров) и поля настроек (`byok_ct_<id>`, `byok_iv_<id>`, `byok_model_<id>`, `byok_models_<id>`, `byok_endpoint_<id>`).
+  - Сохранена полная обратная совместимость одноаргументных методов для старых тестов и модулей; `sanitizeForLog` маскирует `AIza...`, `sk-ant-...`, `sk-or-...`, `sk-...`, `gsk_...`, `nvapi-...`, `Bearer ...` и query-параметры; `refreshModelsInBackground` переключён на `MultiProviderAiClient.fetchAvailableModels`.
+- **`MultiProviderAiClient.kt` (новый файл):**
+  - Единый REST-адаптер поверх `GeminiByokClient.buildClientForTransport` (TLS 1.3/1.2, Tor Orbot SOCKS5, свой SOCKS5, без редиректов и HTTP-кеша) + `buildClientForEndpoint` (разрешает `CLEARTEXT` строго для проверенного loopback-адреса без влияния на HTTPS-провайдеров).
+  - Добавлена перекодировка `ensureVisionCompatibleImage` (конвертирует WebP в чистый in-memory JPEG без EXIF для `OPENAI_COMPATIBLE` и сохраняет WebP для Gemini/Anthropic), билдеры и парсеры `/v1/messages`, `/v1/models`, `/chat/completions`, `reasoning_content` фолбэк и маппинг ошибок (`extractGenericApiError`).
+- **`VikaProviderControls.kt` (новый файл), `VikaAiSheet.kt`, `VikaAiTabs.kt`, `GhostSettingsDialog.kt`:**
+  - Созданы доступные треугольные выпадающие списки `Провайдер ▼ / Модель ▼ / Роль ▼` (`VikaCompactAiSelectorStrip`, `ProviderTriangleDropdown`, `ModelTriangleDropdown`, `RoleTriangleDropdown`) с тач-таргетами `>= 48.dp`.
+  - Обновлены `VikaAiSheet` и `VikaAiTabs` (компактная полоса выбора во вкладке задач, раздельный ввод ключа и Account ID / Base URL с валидацией во вкладке «🔑 Ключи», фильтры моделей `Все/Быстрые/Зрение/Мощные/Free`, отображение провайдера в «📊 Стата» и текстах ошибок), а также вкладка `🧠 Нейросеть (Вика)` в `GhostSettingsDialog`.
+- **`GhostCameraScreen.kt` & `VaultAnalytics.kt`:**
+  - Авто-триаж Дозора (`triggerSentinelCapture`) и сводка телеметрии для ИИ переведены на активного провайдера и `MultiProviderAiClient`.
 
+### 2. Верификация Части 3
+- **Debug сборка (`compile_applet`):** `BUILD VERIFIED`.
+- **Локальные тесты (`./gradlew :app:testDebugUnitTest --no-daemon`):** `TEST VERIFIED` — **`CLASSES=35 TESTS=184 FAILURES=0 ERRORS=0 SKIPPED=0`**, включая `PartRMultiProviderAiTest` (**6/6 PASS**: валидация URL/Cloudflare, изоляция слотов KeyStore/моделей/эндпоинтов/ролей + редакция ключей в логах, сборка/парсинг Anthropic & OpenAI + WebP→JPEG конвертация, живой loopback HTTP `/models` + `/chat/completions` с Bearer-авторизацией, а также Robolectric `360dp` UI-тесты выпадающих списков в `VikaAiSheet` и `GhostSettingsDialog`).
+- **Release R8 сборка (`./gradlew :app:minifyReleaseWithR8 --no-daemon`):** `BUILD VERIFIED` (`BUILD SUCCESSFUL`).
+- **Аудит DEX Release (`dexdump -d` по `classes.dex`):** `DEX_FILES=1 TOTAL_METHODS=51241 MAX_REGS=241 HIGH_REG_METHODS_GE_256=0`.
+- **На физическом устройстве Redmi 13C (`23108RN04Y`, Android 15 / HyperOS 2.0):** реальные запросы с живыми API-ключами Gemini/Claude/Groq/OpenRouter/NVIDIA/Cloudflare, прогон через Tor/Orbot и работа с локальной моделью в Termux — `UNVERIFIED` до проверки на устройстве.

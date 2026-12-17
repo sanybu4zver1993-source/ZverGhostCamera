@@ -114,7 +114,8 @@ object VaultAnalytics {
                 appendLine("Средний размер фото: ${snap.avgPhotoKb} КБ (оценка экономии против сырого ~3.5МБ JPEG: ~${snap.estimatedSavedPercent}%)")
             }
             appendLine("Индекс защиты: ${snap.readinessScore}/${snap.readinessMax}. Не включено: $missing")
-            appendLine("BYOK AI сессия: модель=${ByokManager.getModelName(context)}, запросов=${aiStats.queriesCount}, токенов=${aiStats.totalTokens}, последняя задержка=${aiStats.lastLatencyMs} мс")
+            val activeProvider = ByokManager.getActiveProvider(context)
+            appendLine("BYOK AI сессия: провайдер=${activeProvider.displayName}, модель=${ByokManager.getModelName(context, activeProvider)}, запросов=${aiStats.queriesCount}, токенов=${aiStats.totalTokens}, последняя задержка=${aiStats.lastLatencyMs} мс")
         }
     }
 }

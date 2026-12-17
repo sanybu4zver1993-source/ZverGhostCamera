@@ -1,0 +1,435 @@
+package com.example.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.assist.AiProvider
+import com.example.assist.AiProviderCatalog
+import com.example.assist.ByokManager
+import com.example.assist.VikaRolePreset
+
+private val CtrlCard = Color(0xFF10171E)
+private val CtrlBorder = Color(0xFF20303D)
+private val CtrlGreen = Color(0xFF00FF66)
+private val CtrlCyan = Color(0xFF00E5FF)
+private val CtrlAmber = Color(0xFFFFC107)
+private val CtrlMuted = Color(0xFF8FA3B0)
+
+/**
+ * Compact 3-dropdown selector bar (Провайдер ▼ / Модель ▼ / Роль ▼)
+ * designed to fit cleanly inside the Tasks tab on 360dp phones with >=48dp touch targets.
+ */
+@Composable
+internal fun VikaCompactAiSelectorStrip(
+    activeProvider: AiProvider,
+    configuredProviders: Set<AiProvider>,
+    hasActiveKey: Boolean,
+    selectedModel: String,
+    discoveredModels: List<ByokManager.DiscoveredModel>,
+    activeRole: VikaRolePreset,
+    onSelectProvider: (AiProvider) -> Unit,
+    onSelectModel: (String) -> Unit,
+    onSelectRole: (VikaRolePreset) -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("vika_selector_strip"),
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        ProviderTriangleDropdown(
+            activeProvider = activeProvider,
+            configuredProviders = configuredProviders,
+            hasActiveKey = hasActiveKey,
+            buttonTag = "vika_provider_dropdown_btn",
+            compact = true,
+            modifier = Modifier.weight(0.95f),
+            onSelectProvider = onSelectProvider
+        )
+        ModelTriangleDropdown(
+            activeProvider = activeProvider,
+            selectedModel = selectedModel,
+            discoveredModels = discoveredModels,
+            buttonTag = "vika_model_dropdown_btn",
+            compact = true,
+            modifier = Modifier.weight(1.25f),
+            onSelectModel = onSelectModel
+        )
+        RoleTriangleDropdown(
+            activeRole = activeRole,
+            buttonTag = "vika_role_dropdown_btn",
+            compact = true,
+            modifier = Modifier.weight(1.0f),
+            onSelectRole = onSelectRole
+        )
+    }
+}
+
+@Composable
+internal fun ProviderTriangleDropdown(
+    activeProvider: AiProvider,
+    configuredProviders: Set<AiProvider>,
+    hasActiveKey: Boolean,
+    buttonTag: String,
+    compact: Boolean,
+    modifier: Modifier = Modifier,
+    onSelectProvider: (AiProvider) -> Unit
+) {
+    var expanded by remember { mutableStateOf(false) }
+    val dotColor = if (hasActiveKey) CtrlGreen else CtrlAmber
+
+    Box(modifier = modifier) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .defaultMinSize(minHeight = 48.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(CtrlCard)
+                .border(1.dp, if (hasActiveKey) CtrlGreen.copy(alpha = 0.55f) else CtrlBorder, RoundedCornerShape(10.dp))
+                .clickable { expanded = true }
+                .padding(horizontal = if (compact) 8.dp else 12.dp, vertical = 6.dp)
+                .testTag(buttonTag),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(7.dp)
+                        .clip(CircleShape)
+                        .background(dotColor)
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    if (!compact) {
+                        Text(
+                            text = "ПРОВАЙДЕР",
+                            color = CtrlMuted,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 8.sp
+                        )
+                    }
+                    Text(
+                        text = if (compact) activeProvider.shortBadge else activeProvider.displayName,
+                        color = Color.White,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = if (compact) 10.sp else 12.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            Icon(
+                imageVector = Icons.Default.ArrowDropDown,
+                contentDescription = "Выбрать провайдера ИИ",
+                tint = CtrlCyan,
+                modifier = Modifier.size(20.dp)
+            )
+        }
+
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+            modifier = Modifier
+                .widthIn(min = 230.dp, max = 300.dp)
+                .background(CtrlCard)
+                .border(1.dp, CtrlBorder, RoundedCornerShape(12.dp))
+        ) {
+            AiProvider.values().forEach { provider ->
+                val isSelected = provider == activeProvider
+                val hasSlotKey = configuredProviders.contains(provider)
+                DropdownMenuItem(
+                    modifier = Modifier.testTag("vika_provider_option_${provider.id}"),
+                    text = {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f).padding(end = 6.dp)) {
+                                Text(
+                                    text = provider.displayName,
+                                    color = if (isSelected) CtrlGreen else Color.White,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 11.sp
+                                )
+                                Text(
+                                    text = if (hasSlotKey) "🔑 Ключ сохранён" else "Нет ключа",
+                                    color = if (hasSlotKey) CtrlGreen else CtrlMuted,
+                                    fontSize = 9.sp
+                                )
+                            }
+                            if (isSelected) {
+                                Icon(
+                                    imageVector = Icons.Default.Check,
+                                    contentDescription = "Выбран",
+                                    tint = CtrlGreen,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+                    },
+                    onClick = {
+                        expanded = false
+                        onSelectProvider(provider)
+                    }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun ModelTriangleDropdown(
+    activeProvider: AiProvider,
+    selectedModel: String,
+    discoveredModels: List<ByokManager.DiscoveredModel>,
+    buttonTag: String,
+    compact: Boolean,
+    modifier: Modifier = Modifier,
+    onSelectModel: (String) -> Unit
+) {
+    var expanded by remember { mutableStateOf(false) }
+    val mergedModels = remember(activeProvider, discoveredModels) {
+        val curated = AiProviderCatalog.curatedModelsFor(activeProvider)
+        if (discoveredModels.isEmpty()) curated else (discoveredModels + curated).distinctBy { it.id }
+    }
+    val shortModelLabel = remember(selectedModel) {
+        selectedModel.substringAfterLast('/').removePrefix("models/")
+    }
+
+    Box(modifier = modifier) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .defaultMinSize(minHeight = 48.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(CtrlCard)
+                .border(1.dp, CtrlCyan.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
+                .clickable { expanded = true }
+                .padding(horizontal = if (compact) 8.dp else 12.dp, vertical = 6.dp)
+                .testTag(buttonTag),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                if (!compact) {
+                    Text(
+                        text = "МОДЕЛЬ (${activeProvider.shortBadge.uppercase()})",
+                        color = CtrlMuted,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 8.sp
+                    )
+                }
+                Text(
+                    text = if (compact) shortModelLabel else selectedModel,
+                    color = CtrlCyan,
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = if (compact) 10.sp else 11.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Icon(
+                imageVector = Icons.Default.ArrowDropDown,
+                contentDescription = "Выбрать модель ИИ",
+                tint = CtrlCyan,
+                modifier = Modifier.size(20.dp)
+            )
+        }
+
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+            modifier = Modifier
+                .widthIn(min = 250.dp, max = 320.dp)
+                .heightIn(max = 360.dp)
+                .background(CtrlCard)
+                .border(1.dp, CtrlBorder, RoundedCornerShape(12.dp))
+        ) {
+            mergedModels.take(40).forEachIndexed { idx, m ->
+                val isCur = selectedModel == m.id
+                DropdownMenuItem(
+                    modifier = Modifier.testTag("vika_model_option_$idx"),
+                    text = {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f).padding(end = 6.dp)) {
+                                Text(
+                                    text = m.id,
+                                    color = if (isCur) CtrlGreen else Color.White,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 10.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                if (m.displayName.isNotBlank() && m.displayName != m.id) {
+                                    Text(
+                                        text = m.displayName,
+                                        color = CtrlMuted,
+                                        fontSize = 9.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                            if (isCur) {
+                                Icon(
+                                    imageVector = Icons.Default.Check,
+                                    contentDescription = "Выбрана",
+                                    tint = CtrlGreen,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+                    },
+                    onClick = {
+                        expanded = false
+                        onSelectModel(m.id)
+                    }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun RoleTriangleDropdown(
+    activeRole: VikaRolePreset,
+    buttonTag: String,
+    compact: Boolean,
+    modifier: Modifier = Modifier,
+    onSelectRole: (VikaRolePreset) -> Unit
+) {
+    var expanded by remember { mutableStateOf(false) }
+
+    Box(modifier = modifier) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .defaultMinSize(minHeight = 48.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(CtrlCard)
+                .border(1.dp, CtrlAmber.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
+                .clickable { expanded = true }
+                .padding(horizontal = if (compact) 8.dp else 12.dp, vertical = 6.dp)
+                .testTag(buttonTag),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                if (!compact) {
+                    Text(
+                        text = "РОЛЬ / СТИЛЬ ВИКИ",
+                        color = CtrlMuted,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 8.sp
+                    )
+                }
+                Text(
+                    text = activeRole.titleRu,
+                    color = CtrlAmber,
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = if (compact) 10.sp else 11.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Icon(
+                imageVector = Icons.Default.ArrowDropDown,
+                contentDescription = "Выбрать роль Вики",
+                tint = CtrlAmber,
+                modifier = Modifier.size(20.dp)
+            )
+        }
+
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+            modifier = Modifier
+                .widthIn(min = 230.dp, max = 300.dp)
+                .background(CtrlCard)
+                .border(1.dp, CtrlBorder, RoundedCornerShape(12.dp))
+        ) {
+            VikaRolePreset.values().forEachIndexed { idx, role ->
+                val isCur = role == activeRole
+                if (role == VikaRolePreset.CUSTOM && idx > 0) {
+                    HorizontalDivider(color = CtrlBorder)
+                }
+                DropdownMenuItem(
+                    modifier = Modifier.testTag("vika_role_option_${role.id}"),
+                    text = {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f).padding(end = 6.dp)) {
+                                Text(
+                                    text = role.titleRu,
+                                    color = if (isCur) CtrlAmber else Color.White,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 11.sp
+                                )
+                                Text(
+                                    text = role.subtitleRu,
+                                    color = CtrlMuted,
+                                    fontSize = 9.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            if (isCur) {
+                                Icon(
+                                    imageVector = Icons.Default.Check,
+                                    contentDescription = "Выбрана",
+                                    tint = CtrlAmber,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+                    },
+                    onClick = {
+                        expanded = false
+                        onSelectRole(role)
+                    }
+                )
+            }
+        }
+    }
+}

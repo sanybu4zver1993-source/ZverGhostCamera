@@ -65,6 +65,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.MainActivity
 import com.example.assist.ByokManager
 import com.example.assist.GeminiByokClient
+import com.example.assist.MultiProviderAiClient
 import com.example.camera.AnalysisScheduler
 import com.example.camera.AntiBlurSensorEngine
 import com.example.camera.AudioWatcherEngine
@@ -827,7 +828,9 @@ fun GhostCameraScreen(
                 lastStatusMessage = "🛡️ ДОЗОР: СНЯТ В ${if (shotRes.isRamOnly) "ОЗУ" else "СЕЙФ"} (${shotRes.encryptedSizeBytes / 1024}КБ)"
 
                 val cfg = SentinelEngine.getConfig()
-                if (cfg.twoStageFaceCropEnabled || (cfg.aiTriageEnabled && ByokManager.hasKey(context))) {
+                val activeProvider = ByokManager.getActiveProvider(context)
+                val activeHasKey = ByokManager.hasKey(context, activeProvider)
+                if (cfg.twoStageFaceCropEnabled || (cfg.aiTriageEnabled && activeHasKey)) {
                     val twoStage = manager.captureTwoStageFrameForAi(
                         applyClahe = useNightClahe,
                         detectFaceCrop = cfg.twoStageFaceCropEnabled
@@ -843,22 +846,25 @@ fun GhostCameraScreen(
                                 facesCount = twoStage.detectedFacesCount
                             )
                         }
-                        if (cfg.aiTriageEnabled && ByokManager.hasKey(context) && GeminiByokClient.isNetworkOnline(context)) {
-                            val keyChars = ByokManager.decryptKey(context)
+                        if (cfg.aiTriageEnabled && activeHasKey && GeminiByokClient.isNetworkOnline(context)) {
+                            val keyChars = ByokManager.decryptKey(context, activeProvider)
                             if (keyChars != null && keyChars.isNotEmpty()) {
                                 try {
                                     val extras = twoStage.faceCropBytes?.let {
                                         listOf(it to twoStage.faceCropMimeType)
                                     } ?: emptyList()
                                     val dossier = sym?.let { "\n${LocalSymbiosisCvEngine.buildCompactGeminiDossier(it)}" }.orEmpty()
-                                    val aiRes = GeminiByokClient.generateContent(
+                                    val aiRes = MultiProviderAiClient.generateContent(
+                                        provider = activeProvider,
                                         apiKeyChars = keyChars,
-                                        modelId = ByokManager.getModelName(context),
+                                        modelId = ByokManager.getModelName(context, activeProvider),
                                         systemPrompt = ByokManager.PROMPT_SENTINEL,
                                         userPrompt = "Событие дозора: $reason. Лиц обнаружено локально: ${twoStage.detectedFacesCount}. Оцени сцену кратко и строго по фактам.$dossier",
                                         imageBytes = twoStage.fullBytes,
                                         imageMimeType = twoStage.fullMimeType,
-                                        extraImages = extras
+                                        extraImages = extras,
+                                        endpointOrAccountId = ByokManager.getProviderEndpointConfig(context, activeProvider),
+                                        transportConfig = ByokManager.getTransportConfig(context)
                                     )
                                     aiRes.onSuccess { ok ->
                                         SentinelEngine.logEvent(
@@ -868,19 +874,19 @@ fun GhostCameraScreen(
                                         )
                                         ByokManager.addChatEntry(
                                             ByokManager.AiChatEntry(
-                                                modelId = ok.modelId,
+                                                modelId = "${activeProvider.shortBadge}: ${ok.modelId}",
                                                 userTask = "[ДОЗОР] $reason",
                                                 replyText = ok.text,
                                                 hadImage = true,
                                                 latencyMs = ok.latencyMs,
                                                 totalTokens = ok.totalTokens,
-                                                engineBadge = "GEMINI + 6-NN ДОЗОР"
+                                                engineBadge = "${activeProvider.shortBadge.uppercase()} + 6-NN ДОЗОР"
                                             )
                                         )
                                     }.onFailure { err ->
                                         SentinelEngine.logEvent(
                                             SentinelEngine.EventKind.INFO,
-                                            "Вика ИИ офлайн/лимит (${err.message}): сохранён разбор 6-NN"
+                                            "Вика ИИ (${activeProvider.shortBadge}) офлайн/лимит (${err.message}): сохранён разбор 6-NN"
                                         )
                                     }
                                 } finally {

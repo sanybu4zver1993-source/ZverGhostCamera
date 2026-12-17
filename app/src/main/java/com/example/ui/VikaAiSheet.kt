@@ -28,8 +28,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.example.assist.AiProvider
 import com.example.assist.ByokManager
 import com.example.assist.GeminiByokClient
+import com.example.assist.MultiProviderAiClient
+import com.example.assist.VikaRolePreset
 import com.example.camera.CaptureManager
 import com.example.camera.ExifStripper
 import com.example.camera.VideoKeyframeExtractor
@@ -75,6 +78,10 @@ fun VikaAiSheet(
     BackHandler { onDismiss() }
 
     var activeTab by remember { mutableStateOf(initialTab) }
+    val activeProvider by ByokManager.activeProviderFlow.collectAsState()
+    val configuredProviders by ByokManager.configuredProvidersFlow.collectAsState()
+    val providerEndpoint by ByokManager.providerEndpointFlow.collectAsState()
+    val activeRole by ByokManager.activeRoleFlow.collectAsState()
     val hasKey by ByokManager.hasKeyFlow.collectAsState()
     val selectedModel by ByokManager.selectedModelFlow.collectAsState()
     val discoveredModels by ByokManager.discoveredModelsFlow.collectAsState()
@@ -182,12 +189,12 @@ fun VikaAiSheet(
         }
     }
 
-    fun triggerModelDiscovery(explicitKey: CharArray? = null) {
-        ByokManager.refreshModelsInBackground(context, explicitKey) { res ->
+    fun triggerModelDiscovery(explicitKey: CharArray? = null, targetProvider: AiProvider = activeProvider) {
+        ByokManager.refreshModelsInBackground(context, explicitKey, targetProvider) { res ->
             res.onSuccess { list ->
-                onStatusMessage("МОДЕЛИ ЗАГРУЖЕНЫ: ${list.size}")
+                onStatusMessage("${targetProvider.shortBadge}: моделей ${list.size}")
             }.onFailure { err ->
-                onStatusMessage("ОШИБКА КЛЮЧА: ${err.message}")
+                onStatusMessage("ОШИБКА КЛЮЧА (${targetProvider.shortBadge}): ${err.message}")
             }
         }
     }
@@ -385,11 +392,14 @@ fun VikaAiSheet(
                     return@launch
                 }
 
-                val keyChars = withContext(Dispatchers.IO) { ByokManager.decryptKey(context) }
+                val currentProvider = activeProvider
+                val currentModel = selectedModel
+                val currentEndpoint = providerEndpoint
+                val keyChars = withContext(Dispatchers.IO) { ByokManager.decryptKey(context, currentProvider) }
                 val online = withContext(Dispatchers.IO) { GeminiByokClient.isNetworkOnline(context) }
                 if (keyChars == null || keyChars.isEmpty() || !online) {
                     keyChars?.let { Arrays.fill(it, '0') }
-                    val why = if (!online) "нет сети" else "ключ не задан"
+                    val why = if (!online) "нет сети" else "ключ для ${currentProvider.shortBadge} не задан"
                     runOfflineSymbiosisFallback(
                         userTask = userTask,
                         fallbackReason = why,
@@ -643,14 +653,16 @@ fun VikaAiSheet(
                             .map { it.userTask to it.replyText }
                     } else emptyList()
 
-                    val res = GeminiByokClient.generateContent(
+                    val res = MultiProviderAiClient.generateContent(
+                        provider = currentProvider,
                         apiKeyChars = keyChars,
-                        modelId = selectedModel,
+                        modelId = currentModel,
                         systemPrompt = systemOverride ?: customPrompt,
                         userPrompt = fullTask,
                         imageBytes = imageBytes,
                         imageMimeType = mimeType,
                         extraImages = extraCrops,
+                        endpointOrAccountId = currentEndpoint,
                         transportConfig = transportConfig,
                         historyTurns = turnsHistory
                     )
@@ -659,34 +671,35 @@ fun VikaAiSheet(
                         lastCloudErrorBanner = null
                         ByokManager.addChatEntry(
                             ByokManager.AiChatEntry(
-                                modelId = ok.modelId,
+                                modelId = "${currentProvider.shortBadge}: ${ok.modelId}",
                                 userTask = "$userTask$labelSuffix",
                                 replyText = ok.text,
                                 hadImage = imageBytes != null,
                                 latencyMs = ok.latencyMs,
                                 totalTokens = ok.totalTokens,
                                 isError = false,
-                                engineBadge = "$engineBadge • ${transportConfig.describeShort()}"
+                                engineBadge = "$engineBadge • ${currentProvider.shortBadge} • ${transportConfig.describeShort()}"
                             )
                         )
                     }.onFailure { err ->
                         val rawMsg = err.message.orEmpty()
                         val readableErr = formatCloudErrorForUserRu(
                             rawMessage = rawMsg,
-                            modelId = selectedModel,
-                            transportConfig = transportConfig
+                            modelId = currentModel,
+                            transportConfig = transportConfig,
+                            provider = currentProvider
                         )
                         lastCloudErrorBanner = readableErr
                         ByokManager.addChatEntry(
                             ByokManager.AiChatEntry(
-                                modelId = selectedModel,
+                                modelId = "${currentProvider.shortBadge}: $currentModel",
                                 userTask = "$userTask$labelSuffix",
                                 replyText = readableErr,
                                 hadImage = imageBytes != null,
                                 latencyMs = 0L,
                                 totalTokens = 0,
                                 isError = true,
-                                engineBadge = "⚠️ ОШИБКА ОБЛАКА"
+                                engineBadge = "⚠️ ОШИБКА ${currentProvider.shortBadge.uppercase()}"
                             )
                         )
                         if (GeminiByokClient.isQuotaOrNetworkFailure(rawMsg)) {
@@ -841,14 +854,20 @@ fun VikaAiSheet(
                             else -> transportConfig.describeShort()
                         }
                         Text(
-                            text = if (hasKey) "МОДЕЛЬ: $selectedModel • $transportStatusLabel" else "КЛЮЧ НЕ ЗАДАН ($transportStatusLabel)",
+                            text = if (hasKey) {
+                                "${activeProvider.shortBadge.uppercase()}: $selectedModel • $transportStatusLabel"
+                            } else {
+                                "${activeProvider.shortBadge.uppercase()} • КЛЮЧ НЕ ЗАДАН ($transportStatusLabel)"
+                            },
                             color = when {
                                 transportConfig.mode != ByokManager.TransportMode.DIRECT_TLS && proxyProbeStatus?.socks5HandshakeOk == false -> CyberRed
                                 hasKey -> CyberCyan
                                 else -> CyberAmber
                             },
                             fontFamily = FontFamily.Monospace,
-                            fontSize = 10.sp
+                            fontSize = 10.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
 
@@ -914,6 +933,23 @@ fun VikaAiSheet(
                     VikaSheetTab.TASKS -> {
                         VikaTasksTabContent(
                             context = context,
+                            activeProvider = activeProvider,
+                            configuredProviders = configuredProviders,
+                            selectedModel = selectedModel,
+                            discoveredModels = discoveredModels,
+                            activeRole = activeRole,
+                            onSelectProvider = { p ->
+                                ByokManager.selectProvider(context, p)
+                                onStatusMessage("ПРОВАЙДЕР: ${p.displayName}")
+                            },
+                            onSelectModel = { mId ->
+                                ByokManager.saveModelName(context, mId, activeProvider)
+                                onStatusMessage("МОДЕЛЬ: $mId")
+                            },
+                            onSelectRole = { role ->
+                                ByokManager.selectRolePreset(context, role)
+                                onStatusMessage("РОЛЬ: ${role.titleRu}")
+                            },
                             hasKey = hasKey,
                             isOnlineNow = isOnlineNow,
                             hasMediaSource = hasMediaSource,
@@ -950,6 +986,7 @@ fun VikaAiSheet(
                     VikaSheetTab.ANALYTICS -> {
                         VikaAnalyticsTabContent(
                             localSnap = localSnap,
+                            activeProvider = activeProvider,
                             selectedModel = selectedModel,
                             discoveredModelsCount = discoveredModels.size,
                             aiStats = aiStats,
@@ -993,6 +1030,10 @@ fun VikaAiSheet(
                     VikaSheetTab.KEYS_MODELS -> {
                         VikaKeysModelsTabContent(
                             context = context,
+                            activeProvider = activeProvider,
+                            configuredProviders = configuredProviders,
+                            providerEndpoint = providerEndpoint,
+                            activeRole = activeRole,
                             hasKey = hasKey,
                             isStrongBoxSupported = isStrongBoxSupported,
                             isOrbotInstalled = isOrbotInstalled,
@@ -1005,11 +1046,19 @@ fun VikaAiSheet(
                             isFetchingModels = isFetchingModels,
                             modelStatusText = modelStatusText,
                             httpLogs = httpLogs,
-                            onTriggerModelDiscovery = { explicit -> triggerModelDiscovery(explicit) },
+                            onSelectProvider = { p ->
+                                ByokManager.selectProvider(context, p)
+                                onStatusMessage("ПРОВАЙДЕР: ${p.displayName}")
+                            },
+                            onSelectRole = { role ->
+                                ByokManager.selectRolePreset(context, role)
+                                onStatusMessage("РОЛЬ: ${role.titleRu}")
+                            },
+                            onTriggerModelDiscovery = { explicit -> triggerModelDiscovery(explicit, activeProvider) },
                             onDeleteKey = {
                                 scope.launch {
                                     withContext(Dispatchers.IO) {
-                                        ByokManager.deleteKey(context)
+                                        ByokManager.deleteKey(context, activeProvider)
                                     }
                                     refreshTelemetryAsync()
                                 }
@@ -1026,27 +1075,30 @@ fun VikaAiSheet(
 internal fun formatCloudErrorForUserRu(
     rawMessage: String,
     modelId: String,
-    transportConfig: ByokManager.ProxyTransportConfig
+    transportConfig: ByokManager.ProxyTransportConfig,
+    provider: AiProvider = AiProvider.GEMINI
 ): String {
     val low = rawMessage.lowercase()
     return when {
         low.contains("429") || low.contains("quota") || low.contains("resource_exhausted") || low.contains("rate limit") ->
-            "Облачная модель «$modelId» исчерпала лимит запросов (код 429). Подожди минуту, переключи модель во вкладке «🔑 Ключи» (например на flash) или пользуйся кнопкой «⚡ Малипусики Офлайн».\nДетали API: $rawMessage"
+            "${provider.shortBadge}: модель «$modelId» исчерпала лимит запросов (429). Выбери другую модель/провайдера в выпадающем списке сверху или жми «⚡ Малипусики Офлайн».\nДетали API: $rawMessage"
         low.contains("401") || low.contains("403") ->
-            "Ключ не принят или нет доступа к модели «$modelId» (код 401/403). Проверь ключ и список доступных моделей во вкладке «🔑 Ключи».\nДетали API: $rawMessage"
+            "${provider.shortBadge}: Ключ не принят или нет доступа (401/403) к «$modelId» ($rawMessage). Проверь ключ во вкладке «🔑 Ключи»."
+        low.contains("402") ->
+            "${provider.shortBadge}: нужен баланс или бесплатная модель (:free) (код 402).\nДетали: $rawMessage"
         low.contains("404") ->
-            "Модель «$modelId» не найдена (код 404). Обнови список моделей во вкладке «🔑 Ключи» и выбери актуальную модель.\nДетали API: $rawMessage"
+            "${provider.shortBadge}: модель «$modelId» не найдена (404). Обнови модели или URL во вкладке «🔑 Ключи»."
         low.contains("500") || low.contains("502") || low.contains("503") || low.contains("504") || low.contains("overloaded") || low.contains("high demand") ->
-            "Серверы Google для «$modelId» временно перегружены (код 5xx). Повтори чуть позже или выбери другую модель.\nДетали: $rawMessage"
+            "Серверы ${provider.displayName} временно перегружены (5xx). Попробуй другого провайдера из списка сверху или повтори позже.\nДетали: $rawMessage"
         transportConfig.mode != ByokManager.TransportMode.DIRECT_TLS &&
             (low.contains("connect") || low.contains("socks") || low.contains("refused") || low.contains("socket") || low.contains("timeout")) ->
-            "Не удалось подключиться через прокси ${transportConfig.host}:${transportConfig.port}. Проверь, запущен ли Orbot / Тор или выбери «Прямой TLS» во вкладке «🔑 Ключи».\nДетали: $rawMessage"
+            "Не удалось подключиться к ${provider.shortBadge} через прокси ${transportConfig.host}:${transportConfig.port}. Проверь Orbot/Тор или переключи на «Прямой канал».\nДетали: $rawMessage"
         low.contains("timeout") || low.contains("таймаут") ->
-            "Превышено время ожидания ответа от облака для «$modelId» (таймаут сети). Проверь интернет/VPN или нажми «⚡ Малипусики Офлайн»."
+            "Превышено время ожидания ответа от ${provider.displayName} (таймаут). Проверь интернет/VPN или нажми «⚡ Малипусики Офлайн»."
         low.contains("unable to resolve") || low.contains("dns") || low.contains("network") ->
-            "Нет связи с сервером (DNS или интернет не отвечает). Проверь Wi-Fi/мобильную сеть, VPN или NextDNS.\nДетали: $rawMessage"
+            "Нет связи с сервером ${provider.displayName} (DNS или интернет не отвечает). Проверь сеть, VPN или NextDNS.\nДетали: $rawMessage"
         else ->
-            "Облако не смогло разобрать запрос ($modelId): ${rawMessage.ifBlank { "неизвестная ошибка сети" }}"
+            "${provider.shortBadge}: не удалось выполнить запрос ($modelId): ${rawMessage.ifBlank { "неизвестная ошибка сети" }}"
     }
 }
 

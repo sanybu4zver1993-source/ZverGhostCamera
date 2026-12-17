@@ -27,7 +27,10 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.platform.testTag
+import com.example.assist.AiProvider
+import com.example.assist.AiProviderCatalog
 import com.example.assist.ByokManager
+import com.example.assist.VikaRolePreset
 import com.example.camera.CameraDiagnostics
 import com.example.camera.ExifStripper
 import com.example.camera.PhotoIqEngine
@@ -85,7 +88,13 @@ fun GhostSettingsDialog(
     var selectedTab by remember { mutableStateOf(SettingsTab.SECURITY_CODECS) }
 
     // Shared Reactive AI States (Single Source of Truth in ByokManager)
-    var apiKeyInput by remember { mutableStateOf("") }
+    val activeProvider by ByokManager.activeProviderFlow.collectAsState()
+    val configuredProviders by ByokManager.configuredProvidersFlow.collectAsState()
+    val providerEndpoint by ByokManager.providerEndpointFlow.collectAsState()
+    val activeRole by ByokManager.activeRoleFlow.collectAsState()
+    var apiKeyInput by remember(activeProvider) { mutableStateOf("") }
+    var endpointInput by remember(activeProvider, providerEndpoint) { mutableStateOf(providerEndpoint) }
+    var endpointError by remember(activeProvider) { mutableStateOf<String?>(null) }
     val hasKeyConfigured by ByokManager.hasKeyFlow.collectAsState()
     val currentPrompt by ByokManager.customPromptFlow.collectAsState()
     val selectedModel by ByokManager.selectedModelFlow.collectAsState()
@@ -829,10 +838,10 @@ fun GhostSettingsDialog(
                         }
 
                         SettingsTab.AI_VIKA -> {
-                            fun fetchModelsNow(explicitChars: CharArray? = null) {
-                                ByokManager.refreshModelsInBackground(context, explicitChars) { res ->
+                            fun fetchModelsNow(explicitChars: CharArray? = null, targetProvider: AiProvider = activeProvider) {
+                                ByokManager.refreshModelsInBackground(context, explicitChars, targetProvider) { res ->
                                     res.onSuccess { list ->
-                                        onStatusMessage("МОДЕЛИ ЗАГРУЖЕНЫ: ${list.size}")
+                                        onStatusMessage("${targetProvider.shortBadge}: МОДЕЛИ ${list.size}")
                                     }
                                 }
                             }
@@ -853,19 +862,96 @@ fun GhostSettingsDialog(
 
                             Spacer(modifier = Modifier.height(10.dp))
 
-                            // Section 1: API Key & Encrypted Channel
-                            Text("1. СВОЙ КЛЮЧ ДОСТУПА К НЕЙРОСЕТИ", color = CyberGreen, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                            // Section 1: Provider & API Key
+                            Text("1. ПРОВАЙДЕР И КЛЮЧ ДОСТУПА", color = CyberGreen, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                            Spacer(modifier = Modifier.height(6.dp))
+                            ProviderTriangleDropdown(
+                                activeProvider = activeProvider,
+                                configuredProviders = configuredProviders,
+                                hasActiveKey = hasKeyConfigured,
+                                buttonTag = "settings_provider_dropdown_btn",
+                                compact = false,
+                                modifier = Modifier.fillMaxWidth(),
+                                onSelectProvider = { p ->
+                                    ByokManager.selectProvider(context, p)
+                                    onStatusMessage("ПРОВАЙДЕР: ${p.displayName}")
+                                }
+                            )
                             Text(
-                                "Канал: ${transportConfig.describeShort()} (шифрованный). Ключ хранится в защищённом модуле (${if (strongBoxCapable) "аппаратный чип" else "защищённая среда"}).",
+                                "${activeProvider.noteRu}\nКанал: ${transportConfig.describeShort()} • KeyStore (${if (strongBoxCapable) "аппаратный чип" else "защищённая среда"}).",
                                 color = CyberMuted,
                                 fontSize = 10.sp,
                                 modifier = Modifier.padding(vertical = 4.dp)
                             )
 
+                            if (activeProvider.requiresAccountId || activeProvider.requiresCustomBaseUrl) {
+                                val fieldLabel = if (activeProvider.requiresAccountId) {
+                                    "Account ID Cloudflare (32 hex) или https://.../v1"
+                                } else {
+                                    "Базовый URL OpenAI-совм. API (https://.../v1)"
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    OutlinedTextField(
+                                        value = endpointInput,
+                                        onValueChange = {
+                                            endpointInput = it
+                                            endpointError = null
+                                        },
+                                        label = { Text(fieldLabel, fontSize = 10.sp) },
+                                        singleLine = true,
+                                        modifier = Modifier.weight(1f).testTag("settings_endpoint_input"),
+                                        colors = OutlinedTextFieldDefaults.colors(
+                                            focusedBorderColor = NeonCyan,
+                                            unfocusedBorderColor = CyberBorder,
+                                            focusedTextColor = Color.White,
+                                            unfocusedTextColor = Color.White
+                                        )
+                                    )
+                                    Button(
+                                        onClick = {
+                                            val trimmed = endpointInput.trim()
+                                            val validation = if (activeProvider == AiProvider.CLOUDFLARE) {
+                                                AiProviderCatalog.resolveCloudflareOpenAiBaseUrl(trimmed)
+                                            } else {
+                                                AiProviderCatalog.validateAndNormalizeBaseUrl(trimmed)
+                                            }
+                                            validation.onSuccess { validUrl ->
+                                                val toSave = if (activeProvider == AiProvider.CLOUDFLARE) trimmed else validUrl
+                                                endpointInput = toSave
+                                                ByokManager.saveProviderEndpointConfig(context, toSave, activeProvider)
+                                                endpointError = null
+                                                onStatusMessage("АДРЕС ${activeProvider.shortBadge} СОХРАНЁН")
+                                            }.onFailure { err ->
+                                                endpointError = err.message ?: "Некорректный адрес API"
+                                            }
+                                        },
+                                        colors = ButtonDefaults.buttonColors(containerColor = NeonCyan),
+                                        shape = RoundedCornerShape(8.dp),
+                                        modifier = Modifier.height(48.dp).testTag("settings_endpoint_save_btn")
+                                    ) {
+                                        Text("ОК", color = Color.Black, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                                endpointError?.let { errTxt ->
+                                    Text(errTxt, color = CyberRed, fontFamily = FontFamily.Monospace, fontSize = 10.sp)
+                                }
+                                Spacer(modifier = Modifier.height(6.dp))
+                            }
+
                             OutlinedTextField(
                                 value = apiKeyInput,
                                 onValueChange = { apiKeyInput = it },
-                                label = { Text(if (hasKeyConfigured) "Ключ сохранён в KeyStore (введи новый для замены)" else "Вставь API-ключ Gemini (AIza...)", fontSize = 11.sp) },
+                                label = {
+                                    Text(
+                                        if (hasKeyConfigured) "Ключ ${activeProvider.shortBadge} в KeyStore (введи новый для замены)"
+                                        else "Вставь ${activeProvider.keyPlaceholder}",
+                                        fontSize = 11.sp
+                                    )
+                                },
                                 singleLine = true,
                                 modifier = Modifier.fillMaxWidth(),
                                 colors = OutlinedTextFieldDefaults.colors(
@@ -883,39 +969,54 @@ fun GhostSettingsDialog(
                                     onClick = {
                                         val clean = apiKeyInput.trim()
                                         if (clean.isNotEmpty()) {
+                                            if ((activeProvider.requiresAccountId || activeProvider.requiresCustomBaseUrl) && endpointInput.isNotBlank()) {
+                                                val trimmedEp = endpointInput.trim()
+                                                val epRes = if (activeProvider == AiProvider.CLOUDFLARE) {
+                                                    AiProviderCatalog.resolveCloudflareOpenAiBaseUrl(trimmedEp)
+                                                } else {
+                                                    AiProviderCatalog.validateAndNormalizeBaseUrl(trimmedEp)
+                                                }
+                                                epRes.onSuccess { validUrl ->
+                                                    ByokManager.saveProviderEndpointConfig(
+                                                        context,
+                                                        if (activeProvider == AiProvider.CLOUDFLARE) trimmedEp else validUrl,
+                                                        activeProvider
+                                                    )
+                                                }
+                                            }
                                             val chars = clean.toCharArray()
-                                            ByokManager.saveKey(context, chars.clone())
+                                            ByokManager.saveKey(context, chars.clone(), activeProvider)
                                             apiKeyInput = ""
-                                            onStatusMessage("КЛЮЧ СОХРАНЁН — ЗАГРУЗКА МОДЕЛЕЙ")
-                                            fetchModelsNow(chars)
+                                            onStatusMessage("КЛЮЧ ${activeProvider.shortBadge} СОХРАНЁН")
+                                            fetchModelsNow(chars, activeProvider)
                                         }
                                     },
                                     enabled = !isFetchingModels && apiKeyInput.isNotBlank(),
                                     colors = ButtonDefaults.buttonColors(containerColor = CyberGreenDark),
                                     shape = RoundedCornerShape(6.dp),
-                                    modifier = Modifier.height(44.dp)
+                                    modifier = Modifier.height(48.dp)
                                 ) {
                                     Text("СОХРАНИТЬ + МОДЕЛИ", color = Color.White, fontFamily = FontFamily.Monospace, fontSize = 10.sp)
                                 }
 
                                 if (hasKeyConfigured) {
                                     Button(
-                                        onClick = { fetchModelsNow(null) },
+                                        onClick = { fetchModelsNow(null, activeProvider) },
                                         enabled = !isFetchingModels,
                                         colors = ButtonDefaults.buttonColors(containerColor = CyberSurface),
                                         shape = RoundedCornerShape(6.dp),
-                                        modifier = Modifier.height(44.dp)
+                                        modifier = Modifier.height(48.dp)
                                     ) {
                                         Text(if (isFetchingModels) "..." else "↻ МОДЕЛИ", color = NeonCyan, fontFamily = FontFamily.Monospace, fontSize = 10.sp)
                                     }
                                     Button(
                                         onClick = {
-                                            ByokManager.deleteKey(context)
-                                            onStatusMessage("КЛЮЧ УДАЛЁН ИЗ KEYSTORE")
+                                            ByokManager.deleteKey(context, activeProvider)
+                                            onStatusMessage("КЛЮЧ ${activeProvider.shortBadge} УДАЛЁН ИЗ KEYSTORE")
                                         },
                                         colors = ButtonDefaults.buttonColors(containerColor = CyberRed.copy(alpha = 0.8f)),
                                         shape = RoundedCornerShape(6.dp),
-                                        modifier = Modifier.height(44.dp)
+                                        modifier = Modifier.height(48.dp)
                                     ) {
                                         Text("СНЕСТИ", color = Color.White, fontFamily = FontFamily.Monospace, fontSize = 10.sp)
                                     }
@@ -929,49 +1030,62 @@ fun GhostSettingsDialog(
 
                             Spacer(modifier = Modifier.height(12.dp))
 
-                            // Section 2: Model Selection (Dynamic from key!)
-                            Text("2. МОДЕЛИ КЛЮЧА (${discoveredModels.size}) — ТЕКУЩАЯ: $selectedModel", color = CyberGreen, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 11.sp)
-                            if (discoveredModels.isEmpty()) {
-                                Text("Нажми «СОХРАНИТЬ + МОДЕЛИ» или «↻ МОДЕЛИ» чтобы увидеть все модели твоего ключа.", color = CyberMuted, fontSize = 10.sp, modifier = Modifier.padding(vertical = 4.dp))
-                            } else {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .horizontalScroll(rememberScrollState())
-                                        .padding(vertical = 6.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    discoveredModels.forEach { m ->
-                                        val isCur = selectedModel == m.id
-                                        Text(
-                                            text = m.id,
-                                            color = if (isCur) CyberGreen else CyberMuted,
-                                            fontFamily = FontFamily.Monospace,
-                                            fontSize = 10.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            modifier = Modifier
-                                                .clip(RoundedCornerShape(6.dp))
-                                                .background(if (isCur) CyberGreen.copy(alpha = 0.2f) else CyberSurface)
-                                                .border(1.dp, if (isCur) CyberGreen else CyberBorder, RoundedCornerShape(6.dp))
-                                                .clickable {
-                                                    ByokManager.saveModelName(context, m.id)
-                                                    onStatusMessage("МОДЕЛЬ: ${m.id}")
-                                                }
-                                                .padding(horizontal = 10.dp, vertical = 6.dp)
-                                        )
-                                    }
+                            // Section 2: Model Selection (Triangle Dropdown + Dynamic chips)
+                            Text("2. МОДЕЛИ ${activeProvider.shortBadge.uppercase()} (с ключа: ${discoveredModels.size})", color = CyberGreen, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                            Spacer(modifier = Modifier.height(6.dp))
+                            ModelTriangleDropdown(
+                                activeProvider = activeProvider,
+                                selectedModel = selectedModel,
+                                discoveredModels = discoveredModels,
+                                buttonTag = "settings_model_dropdown_btn",
+                                compact = false,
+                                modifier = Modifier.fillMaxWidth(),
+                                onSelectModel = { mId ->
+                                    ByokManager.saveModelName(context, mId, activeProvider)
+                                    onStatusMessage("МОДЕЛЬ: $mId")
+                                }
+                            )
+                            val settingsModelList = remember(activeProvider, discoveredModels) {
+                                val curated = AiProviderCatalog.curatedModelsFor(activeProvider)
+                                if (discoveredModels.isEmpty()) curated else (discoveredModels + curated).distinctBy { it.id }
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState())
+                                    .padding(vertical = 6.dp),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                settingsModelList.take(20).forEach { m ->
+                                    val isCur = selectedModel == m.id
+                                    Text(
+                                        text = m.id,
+                                        color = if (isCur) CyberGreen else CyberMuted,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .background(if (isCur) CyberGreen.copy(alpha = 0.2f) else CyberSurface)
+                                            .border(1.dp, if (isCur) CyberGreen else CyberBorder, RoundedCornerShape(6.dp))
+                                            .clickable {
+                                                ByokManager.saveModelName(context, m.id, activeProvider)
+                                                onStatusMessage("МОДЕЛЬ: ${m.id}")
+                                            }
+                                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                                    )
                                 }
                             }
 
                             Spacer(modifier = Modifier.height(12.dp))
 
-                            // Section 3: Prompt & Personality Presets
-                            Text("3. ХАРАКТЕР И ЗАДАЧА ДЛЯ ВИКИ", color = CyberGreen, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                            // Section 3: Role & Prompt Presets
+                            Text("3. РОЛЬ И ХАРАКТЕР ВИКИ", color = CyberGreen, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 12.sp)
                             Text(
                                 "Базовая настройка — по делу, без воды, без выдумок и с фирменным юмором:",
                                 color = CyberMuted,
                                 fontSize = 10.sp,
-                                modifier = Modifier.padding(bottom = 6.dp)
+                                modifier = Modifier.padding(vertical = 4.dp)
                             )
 
                             var promptDraft by remember(currentPrompt) { mutableStateOf(currentPrompt) }
@@ -991,34 +1105,41 @@ fun GhostSettingsDialog(
                                 }
                             }
 
+                            RoleTriangleDropdown(
+                                activeRole = activeRole,
+                                buttonTag = "settings_role_dropdown_btn",
+                                compact = false,
+                                modifier = Modifier.fillMaxWidth(),
+                                onSelectRole = { role ->
+                                    ByokManager.selectRolePreset(context, role)
+                                    promptDraft = role.promptText
+                                    onStatusMessage("РОЛЬ: ${role.titleRu}")
+                                }
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .horizontalScroll(rememberScrollState()),
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                listOf(
-                                    "Вика База" to ByokManager.DEFAULT_PROMPT,
-                                    "Дозор" to ByokManager.PROMPT_SENTINEL,
-                                    "Поиск утечек" to ByokManager.PROMPT_OSINT,
-                                    "Чтение текста" to ByokManager.PROMPT_OCR,
-                                    "Резкость и свет" to ByokManager.PROMPT_FORENSIC,
-                                    "Аналитик" to ByokManager.PROMPT_ANALYTICS
-                                ).forEach { (title, text) ->
+                                VikaRolePreset.values().filter { it != VikaRolePreset.CUSTOM }.forEach { role ->
+                                    val isRoleCur = activeRole == role
                                     Text(
-                                        text = title,
-                                        color = NeonCyan,
+                                        text = role.titleRu,
+                                        color = if (isRoleCur) Color.Black else NeonCyan,
                                         fontFamily = FontFamily.Monospace,
                                         fontSize = 10.sp,
                                         fontWeight = FontWeight.Bold,
                                         modifier = Modifier
                                             .clip(RoundedCornerShape(4.dp))
-                                            .background(NeonCyan.copy(alpha = 0.15f))
-                                            .border(1.dp, NeonCyan.copy(alpha = 0.5f), RoundedCornerShape(4.dp))
+                                            .background(if (isRoleCur) NeonCyan else NeonCyan.copy(alpha = 0.15f))
+                                            .border(1.dp, NeonCyan.copy(alpha = if (isRoleCur) 1f else 0.5f), RoundedCornerShape(4.dp))
                                             .clickable {
-                                                promptDraft = text
-                                                ByokManager.saveCustomPrompt(context, text)
-                                                onStatusMessage("ИНСТРУКЦИЯ: $title")
+                                                promptDraft = role.promptText
+                                                ByokManager.selectRolePreset(context, role)
+                                                onStatusMessage("РОЛЬ: ${role.titleRu}")
                                             }
                                             .padding(horizontal = 8.dp, vertical = 6.dp)
                                     )

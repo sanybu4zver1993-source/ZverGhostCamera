@@ -23,14 +23,15 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 /**
- * ByokManager (Bring Your Own Key):
- * - Encrypts/decrypts user-supplied Gemini API keys via AndroidKeyStore AES-256-GCM.
+ * ByokManager (Bring Your Own Key — Multi-Provider):
+ * - Encrypts/decrypts per-provider API keys via AndroidKeyStore AES-256-GCM (separate slot per provider).
+ * - Preserves legacy Gemini KeyStore alias & pref keys for zero-friction upgrade compatibility.
  * - Exposes reactive StateFlows as the single source of truth across GhostSettingsDialog & VikaAiSheet.
  * - Executes model discovery on a non-cancellable SupervisorJob IO scope so closing a dialog does not abort requests.
- * - Maintains sanitized in-memory HTTP diagnostic logs (zero API key leakage).
+ * - Maintains sanitized in-memory HTTP diagnostic logs (zero API key leakage across all provider token formats).
  */
 object ByokManager {
-    private const val KS_ALIAS = "ks_byok_gemini_creds"
+    private const val KS_ALIAS_LEGACY_GEMINI = "ks_byok_gemini_creds"
     private const val PREFS_NAME = "byok_encrypted_prefs"
     private const val KEY_CIPHERTEXT = "byok_ciphertext"
     private const val KEY_IV = "byok_iv"
@@ -41,6 +42,8 @@ object ByokManager {
     private const val KEY_PROXY_HOST = "byok_proxy_host"
     private const val KEY_PROXY_PORT = "byok_proxy_port"
     private const val KEY_CONTEXT_MEMORY = "byok_context_memory_enabled"
+    private const val KEY_ACTIVE_PROVIDER = "byok_active_provider"
+    private const val KEY_ACTIVE_ROLE = "byok_active_role"
     private const val AES_GCM = "AES/GCM/NoPadding"
 
     const val DEFAULT_MODEL_FALLBACK = "gemini-2.5-flash"
@@ -155,6 +158,18 @@ object ByokManager {
     private val httpLogs = mutableListOf<SanitizedHttpLog>()
 
     // Reactive Shared State (Single Source of Truth across UI dialogs)
+    private val _activeProviderFlow = MutableStateFlow(AiProvider.GEMINI)
+    val activeProviderFlow: StateFlow<AiProvider> = _activeProviderFlow.asStateFlow()
+
+    private val _configuredProvidersFlow = MutableStateFlow<Set<AiProvider>>(emptySet())
+    val configuredProvidersFlow: StateFlow<Set<AiProvider>> = _configuredProvidersFlow.asStateFlow()
+
+    private val _providerEndpointFlow = MutableStateFlow("")
+    val providerEndpointFlow: StateFlow<String> = _providerEndpointFlow.asStateFlow()
+
+    private val _activeRoleFlow = MutableStateFlow(VikaRolePreset.VIKA_BASE)
+    val activeRoleFlow: StateFlow<VikaRolePreset> = _activeRoleFlow.asStateFlow()
+
     private val _hasKeyFlow = MutableStateFlow(false)
     val hasKeyFlow: StateFlow<Boolean> = _hasKeyFlow.asStateFlow()
 
@@ -188,15 +203,19 @@ object ByokManager {
     private val _contextMemoryEnabledFlow = MutableStateFlow(true)
     val contextMemoryEnabledFlow: StateFlow<Boolean> = _contextMemoryEnabledFlow.asStateFlow()
 
-    private val apiKeyRegex = Regex("""AIza[0-9A-Za-z\-_]{8,}""")
-    private val queryKeyRegex = Regex("""([?&](?:key|api_key|x-goog-api-key)=)[^&\s]+""", RegexOption.IGNORE_CASE)
+    private val geminiApiKeyRegex = Regex("""AIza[0-9A-Za-z\-_]{8,}""")
+    private val providerKeyRegex = Regex("""\b(?:sk-ant-[A-Za-z0-9\-_]{6,}|sk-or-[A-Za-z0-9\-_]{6,}|sk-[A-Za-z0-9\-_]{10,}|gsk_[A-Za-z0-9\-_]{8,}|nvapi-[A-Za-z0-9\-_]{8,})""")
+    private val bearerRegex = Regex("""(Bearer\s+)[A-Za-z0-9\-_\.=+/]{8,}""", RegexOption.IGNORE_CASE)
+    private val queryKeyRegex = Regex("""([?&](?:key|api_key|x-goog-api-key|x-api-key)=)[^&\s]+""", RegexOption.IGNORE_CASE)
 
     fun sanitizeForLog(raw: String, secretKey: String? = null): String {
         var cleaned = raw
         if (!secretKey.isNullOrBlank()) {
             cleaned = cleaned.replace(secretKey, "***REDACTED***")
         }
-        cleaned = apiKeyRegex.replace(cleaned, "AIza***REDACTED***")
+        cleaned = geminiApiKeyRegex.replace(cleaned, "AIza***REDACTED***")
+        cleaned = providerKeyRegex.replace(cleaned, "***KEY_REDACTED***")
+        cleaned = bearerRegex.replace(cleaned, "$1***REDACTED***")
         cleaned = queryKeyRegex.replace(cleaned, "$1***REDACTED***")
         return cleaned
     }
@@ -229,12 +248,105 @@ object ByokManager {
 
     fun getHttpLogs(): List<SanitizedHttpLog> = synchronized(ramLock) { httpLogs.toList() }
 
+    private fun keystoreAliasFor(provider: AiProvider): String =
+        if (provider == AiProvider.GEMINI) KS_ALIAS_LEGACY_GEMINI else "ks_byok_${provider.id}_creds"
+
+    private fun ciphertextKeyFor(provider: AiProvider): String =
+        if (provider == AiProvider.GEMINI) KEY_CIPHERTEXT else "byok_ct_${provider.id}"
+
+    private fun ivKeyFor(provider: AiProvider): String =
+        if (provider == AiProvider.GEMINI) KEY_IV else "byok_iv_${provider.id}"
+
+    private fun modelKeyFor(provider: AiProvider): String =
+        if (provider == AiProvider.GEMINI) KEY_MODEL else "byok_model_${provider.id}"
+
+    private fun discoveredKeyFor(provider: AiProvider): String =
+        if (provider == AiProvider.GEMINI) KEY_DISCOVERED_MODELS else "byok_models_${provider.id}"
+
+    private fun endpointKeyFor(provider: AiProvider): String = "byok_endpoint_${provider.id}"
+
+    fun getActiveProvider(context: Context): AiProvider {
+        val raw = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_ACTIVE_PROVIDER, AiProvider.GEMINI.id)
+        return AiProvider.fromId(raw)
+    }
+
+    fun selectProvider(context: Context, provider: AiProvider) {
+        val appCtx = context.applicationContext ?: context
+        appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_ACTIVE_PROVIDER, provider.id)
+            .apply()
+        _activeProviderFlow.value = provider
+        _hasKeyFlow.value = hasKey(appCtx, provider)
+        _selectedModelFlow.value = getModelName(appCtx, provider)
+        _discoveredModelsFlow.value = getDiscoveredModels(appCtx, provider)
+        _providerEndpointFlow.value = getProviderEndpointConfig(appCtx, provider)
+        _configuredProvidersFlow.value = computeConfiguredProviders(appCtx)
+        _modelFetchStatusFlow.value = null
+    }
+
+    fun getConfiguredProviders(context: Context): Set<AiProvider> =
+        computeConfiguredProviders(context.applicationContext ?: context)
+
+    private fun computeConfiguredProviders(context: Context): Set<AiProvider> =
+        AiProvider.values().filter { hasKey(context, it) }.toSet()
+
+    fun getProviderEndpointConfig(context: Context, provider: AiProvider = getActiveProvider(context)): String {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        return prefs.getString(endpointKeyFor(provider), "")?.trim().orEmpty()
+    }
+
+    fun saveProviderEndpointConfig(
+        context: Context,
+        value: String,
+        provider: AiProvider = getActiveProvider(context)
+    ) {
+        val appCtx = context.applicationContext ?: context
+        val clean = value.trim()
+        appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(endpointKeyFor(provider), clean)
+            .apply()
+        if (provider == getActiveProvider(appCtx)) {
+            _providerEndpointFlow.value = clean
+        }
+    }
+
+    fun getActiveRole(context: Context): VikaRolePreset {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val raw = prefs.getString(KEY_ACTIVE_ROLE, null)
+        return if (!raw.isNullOrBlank()) {
+            VikaRolePreset.fromId(raw)
+        } else {
+            VikaRolePreset.detectForPrompt(getCustomPrompt(context))
+        }
+    }
+
+    fun selectRolePreset(context: Context, role: VikaRolePreset) {
+        val appCtx = context.applicationContext ?: context
+        val prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val editor = prefs.edit().putString(KEY_ACTIVE_ROLE, role.id)
+        if (role != VikaRolePreset.CUSTOM && role.promptText.isNotBlank()) {
+            editor.putString(KEY_PROMPT, role.promptText)
+            _customPromptFlow.value = role.promptText
+        }
+        editor.apply()
+        _activeRoleFlow.value = role
+    }
+
     fun syncFromPrefs(context: Context) {
         val appCtx = context.applicationContext ?: context
-        _hasKeyFlow.value = hasKey(appCtx)
-        _selectedModelFlow.value = getModelName(appCtx)
-        _discoveredModelsFlow.value = getDiscoveredModels(appCtx)
-        _customPromptFlow.value = getCustomPrompt(appCtx)
+        val provider = getActiveProvider(appCtx)
+        val prompt = getCustomPrompt(appCtx)
+        _activeProviderFlow.value = provider
+        _configuredProvidersFlow.value = computeConfiguredProviders(appCtx)
+        _hasKeyFlow.value = hasKey(appCtx, provider)
+        _selectedModelFlow.value = getModelName(appCtx, provider)
+        _discoveredModelsFlow.value = getDiscoveredModels(appCtx, provider)
+        _providerEndpointFlow.value = getProviderEndpointConfig(appCtx, provider)
+        _customPromptFlow.value = prompt
+        _activeRoleFlow.value = VikaRolePreset.detectForPrompt(prompt)
         _transportConfigFlow.value = getTransportConfig(appCtx)
         _contextMemoryEnabledFlow.value = isContextMemoryEnabled(appCtx)
     }
@@ -294,41 +406,61 @@ object ByokManager {
         explicitKeyChars: CharArray? = null,
         onFinished: ((Result<List<DiscoveredModel>>) -> Unit)? = null
     ) {
+        refreshModelsInBackground(
+            context = context,
+            explicitKeyChars = explicitKeyChars,
+            provider = getActiveProvider(context),
+            onFinished = onFinished
+        )
+    }
+
+    fun refreshModelsInBackground(
+        context: Context,
+        explicitKeyChars: CharArray? = null,
+        provider: AiProvider,
+        onFinished: ((Result<List<DiscoveredModel>>) -> Unit)? = null
+    ) {
         val appCtx = context.applicationContext ?: context
         if (_isFetchingModelsFlow.value) {
             explicitKeyChars?.let { Arrays.fill(it, '0') }
             return
         }
         _isFetchingModelsFlow.value = true
-        _modelFetchStatusFlow.value = "Запрос списка моделей по ключу..."
+        _modelFetchStatusFlow.value = "Запрос моделей ${provider.shortBadge}..."
 
         appIoScope.launch {
-            val keyToUse = explicitKeyChars ?: decryptKey(appCtx)
+            val keyToUse = explicitKeyChars ?: decryptKey(appCtx, provider)
             if (keyToUse == null || keyToUse.isEmpty()) {
                 _isFetchingModelsFlow.value = false
-                _modelFetchStatusFlow.value = "Ключ не найден в хранилище"
+                _modelFetchStatusFlow.value = "Ключ для ${provider.shortBadge} не найден в хранилище"
                 return@launch
             }
             val transportCfg = getTransportConfig(appCtx)
+            val endpointCfg = getProviderEndpointConfig(appCtx, provider)
             val result = try {
-                GeminiByokClient.fetchAvailableModels(keyToUse, transportConfig = transportCfg)
+                MultiProviderAiClient.fetchAvailableModels(
+                    provider = provider,
+                    apiKeyChars = keyToUse,
+                    endpointOrAccountId = endpointCfg,
+                    transportConfig = transportCfg
+                )
             } finally {
                 Arrays.fill(keyToUse, '0')
             }
 
             result.onSuccess { list ->
-                saveDiscoveredModels(appCtx, list)
-                val currentModel = getModelName(appCtx)
+                saveDiscoveredModels(appCtx, list, provider)
+                val currentModel = getModelName(appCtx, provider)
                 val statusMsg = when {
-                    list.isEmpty() -> "Ключ рабочий, но текстово-визуальные модели не вернулись"
+                    list.isEmpty() -> "${provider.shortBadge}: ключ принят, но модели не вернулись"
                     list.any { it.id == currentModel } ->
-                        "Загружено моделей: ${list.size} • выбрана $currentModel (активна)"
+                        "${provider.shortBadge}: загружено ${list.size} • выбрана $currentModel"
                     else ->
-                        "Загружено моделей: ${list.size} • текущая $currentModel не в списке (выбери ниже)"
+                        "${provider.shortBadge}: загружено ${list.size} • выбери модель в списке"
                 }
                 _modelFetchStatusFlow.value = statusMsg
             }.onFailure { err ->
-                _modelFetchStatusFlow.value = "Ошибка: ${sanitizeForLog(err.message.orEmpty())}"
+                _modelFetchStatusFlow.value = "${provider.shortBadge}: ${sanitizeForLog(err.message.orEmpty())}"
             }
             _isFetchingModelsFlow.value = false
             onFinished?.invoke(result)
@@ -344,16 +476,16 @@ object ByokManager {
     }
 
     @Synchronized
-    private fun getOrCreateKey(): SecretKey {
+    private fun getOrCreateKey(alias: String): SecretKey {
         val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-        if (ks.containsAlias(KS_ALIAS)) {
-            val entry = ks.getEntry(KS_ALIAS, null) as? KeyStore.SecretKeyEntry
+        if (ks.containsAlias(alias)) {
+            val entry = ks.getEntry(alias, null) as? KeyStore.SecretKeyEntry
             if (entry != null) return entry.secretKey
         }
 
         val kg = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
         val spec = KeyGenParameterSpec.Builder(
-            KS_ALIAS,
+            alias,
             KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
         )
             .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
@@ -371,65 +503,87 @@ object ByokManager {
     }
 
     fun saveCustomPrompt(context: Context, prompt: String) {
+        val detectedRole = VikaRolePreset.detectForPrompt(prompt)
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .putString(KEY_PROMPT, prompt)
+            .putString(KEY_ACTIVE_ROLE, detectedRole.id)
             .apply()
         _customPromptFlow.value = prompt
+        _activeRoleFlow.value = detectedRole
     }
 
-    fun getModelName(context: Context): String {
+    fun getModelName(context: Context, provider: AiProvider = getActiveProvider(context)): String {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        return prefs.getString(KEY_MODEL, DEFAULT_MODEL_FALLBACK) ?: DEFAULT_MODEL_FALLBACK
+        return prefs.getString(modelKeyFor(provider), provider.defaultModel) ?: provider.defaultModel
     }
 
-    fun saveModelName(context: Context, model: String) {
-        val clean = model.removePrefix("models/").trim().ifEmpty { DEFAULT_MODEL_FALLBACK }
+    fun saveModelName(
+        context: Context,
+        model: String,
+        provider: AiProvider = getActiveProvider(context)
+    ) {
+        val raw = model.trim()
+        val clean = if (provider == AiProvider.GEMINI) raw.removePrefix("models/").trim() else raw
+        val finalModel = clean.ifEmpty { provider.defaultModel }
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
-            .putString(KEY_MODEL, clean)
+            .putString(modelKeyFor(provider), finalModel)
             .apply()
-        _selectedModelFlow.value = clean
+        if (provider == getActiveProvider(context)) {
+            _selectedModelFlow.value = finalModel
+        }
     }
 
-    fun hasKey(context: Context): Boolean {
+    fun hasKey(context: Context, provider: AiProvider = getActiveProvider(context)): Boolean {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        return prefs.contains(KEY_CIPHERTEXT) && prefs.contains(KEY_IV)
+        return prefs.contains(ciphertextKeyFor(provider)) && prefs.contains(ivKeyFor(provider))
     }
 
-    fun saveKey(context: Context, apiKeyChars: CharArray) {
+    fun saveKey(
+        context: Context,
+        apiKeyChars: CharArray,
+        provider: AiProvider = getActiveProvider(context)
+    ) {
+        val appCtx = context.applicationContext ?: context
         val trimmed = String(apiKeyChars).trim().toCharArray()
         Arrays.fill(apiKeyChars, '0')
         val bytes = String(trimmed).toByteArray(Charsets.UTF_8)
         Arrays.fill(trimmed, '0')
         try {
-            val key = getOrCreateKey()
+            val key = getOrCreateKey(keystoreAliasFor(provider))
             val cipher = Cipher.getInstance(AES_GCM)
             cipher.init(Cipher.ENCRYPT_MODE, key)
             val iv = cipher.iv
             val ciphertext = cipher.doFinal(bytes)
 
-            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 .edit()
-                .putString(KEY_CIPHERTEXT, Base64.encodeToString(ciphertext, Base64.NO_WRAP))
-                .putString(KEY_IV, Base64.encodeToString(iv, Base64.NO_WRAP))
+                .putString(ciphertextKeyFor(provider), Base64.encodeToString(ciphertext, Base64.NO_WRAP))
+                .putString(ivKeyFor(provider), Base64.encodeToString(iv, Base64.NO_WRAP))
                 .apply()
-            _hasKeyFlow.value = true
+            if (provider == getActiveProvider(appCtx)) {
+                _hasKeyFlow.value = true
+            }
+            _configuredProvidersFlow.value = computeConfiguredProviders(appCtx)
         } finally {
             Arrays.fill(bytes, 0.toByte())
         }
     }
 
-    fun decryptKey(context: Context): CharArray? {
+    fun decryptKey(
+        context: Context,
+        provider: AiProvider = getActiveProvider(context)
+    ): CharArray? {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val ctB64 = prefs.getString(KEY_CIPHERTEXT, null) ?: return null
-        val ivB64 = prefs.getString(KEY_IV, null) ?: return null
+        val ctB64 = prefs.getString(ciphertextKeyFor(provider), null) ?: return null
+        val ivB64 = prefs.getString(ivKeyFor(provider), null) ?: return null
         var rawBytes: ByteArray? = null
         return try {
             val ct = Base64.decode(ctB64, Base64.NO_WRAP)
             val iv = Base64.decode(ivB64, Base64.NO_WRAP)
             val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-            val entry = ks.getEntry(KS_ALIAS, null) as? KeyStore.SecretKeyEntry ?: return null
+            val entry = ks.getEntry(keystoreAliasFor(provider), null) as? KeyStore.SecretKeyEntry ?: return null
             val cipher = Cipher.getInstance(AES_GCM)
             cipher.init(Cipher.DECRYPT_MODE, entry.secretKey, GCMParameterSpec(128, iv))
             rawBytes = cipher.doFinal(ct)
@@ -441,7 +595,11 @@ object ByokManager {
         }
     }
 
-    fun saveDiscoveredModels(context: Context, models: List<DiscoveredModel>) {
+    fun saveDiscoveredModels(
+        context: Context,
+        models: List<DiscoveredModel>,
+        provider: AiProvider = getActiveProvider(context)
+    ) {
         val arr = JSONArray()
         for (m in models) {
             arr.put(
@@ -456,14 +614,19 @@ object ByokManager {
         }
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
-            .putString(KEY_DISCOVERED_MODELS, arr.toString())
+            .putString(discoveredKeyFor(provider), arr.toString())
             .apply()
-        _discoveredModelsFlow.value = models
+        if (provider == getActiveProvider(context)) {
+            _discoveredModelsFlow.value = models
+        }
     }
 
-    fun getDiscoveredModels(context: Context): List<DiscoveredModel> {
+    fun getDiscoveredModels(
+        context: Context,
+        provider: AiProvider = getActiveProvider(context)
+    ): List<DiscoveredModel> {
         val raw = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .getString(KEY_DISCOVERED_MODELS, null) ?: return emptyList()
+            .getString(discoveredKeyFor(provider), null) ?: return emptyList()
         return try {
             val arr = JSONArray(raw)
             val out = mutableListOf<DiscoveredModel>()
@@ -533,20 +696,28 @@ object ByokManager {
         }
     }
 
-    fun deleteKey(context: Context) {
+    fun deleteKey(
+        context: Context,
+        provider: AiProvider = getActiveProvider(context)
+    ) {
+        val appCtx = context.applicationContext ?: context
         clearSessionMemory()
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
-            .remove(KEY_CIPHERTEXT)
-            .remove(KEY_IV)
-            .remove(KEY_DISCOVERED_MODELS)
+            .remove(ciphertextKeyFor(provider))
+            .remove(ivKeyFor(provider))
+            .remove(discoveredKeyFor(provider))
             .apply()
-        _hasKeyFlow.value = false
-        _discoveredModelsFlow.value = emptyList()
-        _modelFetchStatusFlow.value = "Ключ удалён из хранилища"
+        if (provider == getActiveProvider(appCtx)) {
+            _hasKeyFlow.value = false
+            _discoveredModelsFlow.value = emptyList()
+            _modelFetchStatusFlow.value = "Ключ ${provider.shortBadge} удалён из хранилища"
+        }
+        _configuredProvidersFlow.value = computeConfiguredProviders(appCtx)
         try {
             val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-            if (ks.containsAlias(KS_ALIAS)) ks.deleteEntry(KS_ALIAS)
+            val alias = keystoreAliasFor(provider)
+            if (ks.containsAlias(alias)) ks.deleteEntry(alias)
         } catch (_: Exception) {}
     }
 }
