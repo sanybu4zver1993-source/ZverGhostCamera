@@ -44,6 +44,7 @@ object ByokManager {
     private const val KEY_CONTEXT_MEMORY = "byok_context_memory_enabled"
     private const val KEY_ACTIVE_PROVIDER = "byok_active_provider"
     private const val KEY_ACTIVE_ROLE = "byok_active_role"
+    private const val KEY_REASONING_LEVEL = "byok_reasoning_level"
     private const val AES_GCM = "AES/GCM/NoPadding"
 
     const val DEFAULT_MODEL_FALLBACK = "gemini-2.5-flash"
@@ -169,6 +170,9 @@ object ByokManager {
 
     private val _activeRoleFlow = MutableStateFlow(VikaRolePreset.VIKA_BASE)
     val activeRoleFlow: StateFlow<VikaRolePreset> = _activeRoleFlow.asStateFlow()
+
+    private val _reasoningLevelFlow = MutableStateFlow(ReasoningLevel.AUTO)
+    val reasoningLevelFlow: StateFlow<ReasoningLevel> = _reasoningLevelFlow.asStateFlow()
 
     private val _hasKeyFlow = MutableStateFlow(false)
     val hasKeyFlow: StateFlow<Boolean> = _hasKeyFlow.asStateFlow()
@@ -335,6 +339,21 @@ object ByokManager {
         _activeRoleFlow.value = role
     }
 
+    fun getReasoningLevel(context: Context): ReasoningLevel {
+        val raw = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_REASONING_LEVEL, ReasoningLevel.AUTO.id)
+        return ReasoningLevel.fromId(raw)
+    }
+
+    fun selectReasoningLevel(context: Context, level: ReasoningLevel) {
+        val appCtx = context.applicationContext ?: context
+        appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_REASONING_LEVEL, level.id)
+            .apply()
+        _reasoningLevelFlow.value = level
+    }
+
     fun syncFromPrefs(context: Context) {
         val appCtx = context.applicationContext ?: context
         val provider = getActiveProvider(appCtx)
@@ -347,6 +366,7 @@ object ByokManager {
         _providerEndpointFlow.value = getProviderEndpointConfig(appCtx, provider)
         _customPromptFlow.value = prompt
         _activeRoleFlow.value = VikaRolePreset.detectForPrompt(prompt)
+        _reasoningLevelFlow.value = getReasoningLevel(appCtx)
         _transportConfigFlow.value = getTransportConfig(appCtx)
         _contextMemoryEnabledFlow.value = isContextMemoryEnabled(appCtx)
     }

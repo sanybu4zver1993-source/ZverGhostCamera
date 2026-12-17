@@ -167,24 +167,29 @@ fun PcbLabDialog(
                 ) {
                     PcbLabTab.values().forEach { tab ->
                         val sel = activeTab == tab
-                        Text(
-                            text = tab.titleRu,
-                            color = if (sel) Color.Black else PcbMuted,
-                            fontFamily = FontFamily.Monospace,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 9.sp,
-                            maxLines = 1,
-                            softWrap = false,
-                            textAlign = TextAlign.Center,
+                        Box(
+                            contentAlignment = Alignment.Center,
                             modifier = Modifier
                                 .weight(1f)
+                                .defaultMinSize(minHeight = 48.dp)
                                 .clip(RoundedCornerShape(6.dp))
                                 .background(if (sel) PcbCyan else PcbSurface)
                                 .border(1.dp, if (sel) PcbCyan else PcbBorder, RoundedCornerShape(6.dp))
                                 .clickable { activeTab = tab }
                                 .padding(vertical = 8.dp, horizontal = 4.dp)
                                 .testTag("pcb_tab_${tab.name.lowercase()}")
-                        )
+                        ) {
+                            Text(
+                                text = tab.titleRu,
+                                color = if (sel) Color.Black else PcbMuted,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 9.sp,
+                                maxLines = 1,
+                                softWrap = false,
+                                textAlign = TextAlign.Center
+                            )
+                        }
                     }
                 }
 
@@ -219,7 +224,7 @@ fun PcbLabDialog(
                                     enabled = !isBusy,
                                     colors = ButtonDefaults.buttonColors(containerColor = PcbCyan),
                                     shape = RoundedCornerShape(8.dp),
-                                    modifier = Modifier.fillMaxWidth().height(44.dp).testTag("pcb_capture_btn")
+                                    modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp).testTag("pcb_capture_btn")
                                 ) {
                                     Text(
                                         if (isBusy) "АНАЛИЗ ПЛАТЫ..." else "📸 СНЯТЬ ПЛАТУ С КАМЕРЫ (ОЗУ)",
@@ -274,7 +279,7 @@ fun PcbLabDialog(
                                         onClick = { showOverlay = !showOverlay },
                                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                                         shape = RoundedCornerShape(8.dp),
-                                        modifier = Modifier.weight(1f).height(42.dp)
+                                        modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp)
                                     ) {
                                         Text(
                                             if (showOverlay) "СЛОЙ: ДЕФЕКТЫ" else "СЛОЙ: ОРИГ",
@@ -302,16 +307,11 @@ fun PcbLabDialog(
                                                     if (ZverPrefs.isRamOnlyMode(context)) {
                                                         GhostCryptoVault.addRamShot(clean.cleanBytes.clone(), isVideo = false)
                                                     } else {
-                                                        val (_, cos) = GhostCryptoVault.openEncryptedOutputStream(context, GhostCryptoVault.MEDIA_PHOTO)
-                                                        cos.use { it.write(clean.cleanBytes); it.flush() }
-                                                        try {
-                                                            val vol = if (GhostCryptoVault.activeProfile == GhostCryptoVault.VaultProfile.MAIN) {
-                                                                MonoVaultEngine.VolumeType.MASTER
-                                                            } else {
-                                                                MonoVaultEngine.VolumeType.DECOY
-                                                            }
-                                                            MonoVaultEngine.appendRecord(context, vol, clean.cleanBytes)
-                                                        } catch (_: Exception) {}
+                                                        GhostCryptoVault.encryptBytesToVault(
+                                                            context = context,
+                                                            plainBytes = clean.cleanBytes,
+                                                            prefix = GhostCryptoVault.MEDIA_PHOTO
+                                                        )
                                                     }
                                                 }
                                                 Arrays.fill(clean.cleanBytes, 0.toByte())
@@ -321,7 +321,7 @@ fun PcbLabDialog(
                                         colors = ButtonDefaults.buttonColors(containerColor = PcbGreen),
                                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                                         shape = RoundedCornerShape(8.dp),
-                                        modifier = Modifier.weight(1f).height(42.dp)
+                                        modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp)
                                     ) {
                                         Text(
                                             "В СЕЙФ (КОПИЯ)",
@@ -439,19 +439,24 @@ fun PcbLabDialog(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 listOf("103", "472", "4R7", "R22", "01C", "68X", "1002", "104", "000").forEach { ex ->
-                                    Text(
-                                        text = ex,
-                                        color = if (smdCodeInput.equals(ex, true)) Color.Black else PcbCyan,
-                                        fontFamily = FontFamily.Monospace,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 10.sp,
+                                    Box(
+                                        contentAlignment = Alignment.Center,
                                         modifier = Modifier
+                                            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                                             .clip(RoundedCornerShape(6.dp))
                                             .background(if (smdCodeInput.equals(ex, true)) PcbCyan else PcbSurface)
                                             .border(1.dp, PcbBorder, RoundedCornerShape(6.dp))
                                             .clickable { smdCodeInput = ex }
                                             .padding(horizontal = 10.dp, vertical = 6.dp)
-                                    )
+                                    ) {
+                                        Text(
+                                            text = ex,
+                                            color = if (smdCodeInput.equals(ex, true)) Color.Black else PcbCyan,
+                                            fontFamily = FontFamily.Monospace,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 10.sp
+                                        )
+                                    }
                                 }
                             }
                             Column(
@@ -506,18 +511,23 @@ private fun BandRowSelector(
         ) {
             options.forEach { b ->
                 val sel = b == selected
-                Text(
-                    text = b.labelRu,
-                    color = if (sel) Color.Black else Color.White,
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 9.sp,
+                Box(
+                    contentAlignment = Alignment.Center,
                     modifier = Modifier
+                        .defaultMinSize(minHeight = 48.dp)
                         .clip(RoundedCornerShape(5.dp))
                         .background(if (sel) PcbAmber else PcbSurface)
                         .border(1.dp, if (sel) PcbAmber else PcbBorder, RoundedCornerShape(5.dp))
                         .clickable { onSelect(b) }
-                        .padding(horizontal = 7.dp, vertical = 4.dp)
-                )
+                        .padding(horizontal = 8.dp, vertical = 6.dp)
+                ) {
+                    Text(
+                        text = b.labelRu,
+                        color = if (sel) Color.Black else Color.White,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 9.sp
+                    )
+                }
             }
         }
     }

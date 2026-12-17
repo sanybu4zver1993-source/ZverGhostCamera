@@ -82,6 +82,7 @@ fun VikaAiSheet(
     val configuredProviders by ByokManager.configuredProvidersFlow.collectAsState()
     val providerEndpoint by ByokManager.providerEndpointFlow.collectAsState()
     val activeRole by ByokManager.activeRoleFlow.collectAsState()
+    val reasoningLevel by ByokManager.reasoningLevelFlow.collectAsState()
     val hasKey by ByokManager.hasKeyFlow.collectAsState()
     val selectedModel by ByokManager.selectedModelFlow.collectAsState()
     val discoveredModels by ByokManager.discoveredModelsFlow.collectAsState()
@@ -664,7 +665,8 @@ fun VikaAiSheet(
                         extraImages = extraCrops,
                         endpointOrAccountId = currentEndpoint,
                         transportConfig = transportConfig,
-                        historyTurns = turnsHistory
+                        historyTurns = turnsHistory,
+                        reasoningLevel = reasoningLevel
                     )
 
                     res.onSuccess { ok ->
@@ -903,7 +905,7 @@ fun VikaAiSheet(
                         Box(
                             modifier = Modifier
                                 .weight(1f)
-                                .height(42.dp)
+                                .defaultMinSize(minHeight = 48.dp)
                                 .clip(RoundedCornerShape(10.dp))
                                 .background(if (selected) CyberCyan else SheetCard)
                                 .border(1.dp, if (selected) CyberCyan else SheetBorder, RoundedCornerShape(10.dp))
@@ -938,6 +940,7 @@ fun VikaAiSheet(
                             selectedModel = selectedModel,
                             discoveredModels = discoveredModels,
                             activeRole = activeRole,
+                            reasoningLevel = reasoningLevel,
                             onSelectProvider = { p ->
                                 ByokManager.selectProvider(context, p)
                                 onStatusMessage("ПРОВАЙДЕР: ${p.displayName}")
@@ -949,6 +952,10 @@ fun VikaAiSheet(
                             onSelectRole = { role ->
                                 ByokManager.selectRolePreset(context, role)
                                 onStatusMessage("РОЛЬ: ${role.titleRu}")
+                            },
+                            onSelectReasoning = { level ->
+                                ByokManager.selectReasoningLevel(context, level)
+                                onStatusMessage("РАССУЖДЕНИЕ: ${level.titleRu}")
                             },
                             hasKey = hasKey,
                             isOnlineNow = isOnlineNow,
@@ -1034,6 +1041,7 @@ fun VikaAiSheet(
                             configuredProviders = configuredProviders,
                             providerEndpoint = providerEndpoint,
                             activeRole = activeRole,
+                            reasoningLevel = reasoningLevel,
                             hasKey = hasKey,
                             isStrongBoxSupported = isStrongBoxSupported,
                             isOrbotInstalled = isOrbotInstalled,
@@ -1053,6 +1061,10 @@ fun VikaAiSheet(
                             onSelectRole = { role ->
                                 ByokManager.selectRolePreset(context, role)
                                 onStatusMessage("РОЛЬ: ${role.titleRu}")
+                            },
+                            onSelectReasoning = { level ->
+                                ByokManager.selectReasoningLevel(context, level)
+                                onStatusMessage("РАССУЖДЕНИЕ: ${level.titleRu}")
                             },
                             onTriggerModelDiscovery = { explicit -> triggerModelDiscovery(explicit, activeProvider) },
                             onDeleteKey = {

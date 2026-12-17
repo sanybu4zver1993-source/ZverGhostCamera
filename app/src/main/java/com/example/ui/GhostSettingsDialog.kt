@@ -30,6 +30,7 @@ import androidx.compose.ui.platform.testTag
 import com.example.assist.AiProvider
 import com.example.assist.AiProviderCatalog
 import com.example.assist.ByokManager
+import com.example.assist.ReasoningLevel
 import com.example.assist.VikaRolePreset
 import com.example.camera.CameraDiagnostics
 import com.example.camera.ExifStripper
@@ -92,6 +93,7 @@ fun GhostSettingsDialog(
     val configuredProviders by ByokManager.configuredProvidersFlow.collectAsState()
     val providerEndpoint by ByokManager.providerEndpointFlow.collectAsState()
     val activeRole by ByokManager.activeRoleFlow.collectAsState()
+    val reasoningLevel by ByokManager.reasoningLevelFlow.collectAsState()
     var apiKeyInput by remember(activeProvider) { mutableStateOf("") }
     var endpointInput by remember(activeProvider, providerEndpoint) { mutableStateOf(providerEndpoint) }
     var endpointError by remember(activeProvider) { mutableStateOf<String?>(null) }
@@ -215,18 +217,15 @@ fun GhostSettingsDialog(
                 ) {
                     SettingsTab.values().forEach { tab ->
                         val isSelected = selectedTab == tab
-                        Text(
+                        SettingsChip(
                             text = tab.titleRu,
-                            color = if (isSelected) Color.Black else CyberMuted,
-                            fontFamily = FontFamily.Monospace,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 11.sp,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(if (isSelected) CyberGreen else CyberSurface)
-                                .border(1.dp, if (isSelected) CyberGreen else CyberBorder, RoundedCornerShape(6.dp))
-                                .clickable { selectedTab = tab }
-                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                            selected = isSelected,
+                            activeBg = CyberGreen,
+                            activeFg = Color.Black,
+                            inactiveFg = CyberMuted,
+                            fontSizeSp = 11f,
+                            horizontalPadding = 10,
+                            onClick = { selectedTab = tab }
                         )
                     }
                 }
@@ -255,23 +254,17 @@ fun GhostSettingsDialog(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 ExifStripper.CompressionPreset.values().forEach { cp ->
-                                    val isSel = preset == cp
-                                    Text(
+                                    SettingsChip(
                                         text = cp.labelRu,
-                                        color = if (isSel) Color.Black else CyberMuted,
-                                        fontFamily = FontFamily.Monospace,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 10.sp,
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(6.dp))
-                                            .background(if (isSel) CyberGreen else CyberSurface)
-                                            .border(1.dp, if (isSel) CyberGreen else CyberBorder, RoundedCornerShape(6.dp))
-                                            .clickable {
-                                                preset = cp
-                                                ZverPrefs.setCompressionPreset(context, cp)
-                                                onStatusMessage("КОДЕК: ${cp.labelRu}")
-                                            }
-                                            .padding(horizontal = 8.dp, vertical = 6.dp)
+                                        selected = preset == cp,
+                                        activeBg = CyberGreen,
+                                        activeFg = Color.Black,
+                                        inactiveFg = CyberMuted,
+                                        onClick = {
+                                            preset = cp
+                                            ZverPrefs.setCompressionPreset(context, cp)
+                                            onStatusMessage("КОДЕК: ${cp.labelRu}")
+                                        }
                                     )
                                 }
                             }
@@ -291,24 +284,19 @@ fun GhostSettingsDialog(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 PhotoIqEngine.PhotoIqProfile.values().forEach { iq ->
-                                    val isSel = photoIqProfile == iq
-                                    Text(
+                                    SettingsChip(
                                         text = iq.badgeRu,
-                                        color = if (isSel) Color.Black else CyberMuted,
-                                        fontFamily = FontFamily.Monospace,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 10.sp,
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(6.dp))
-                                            .background(if (isSel) NeonCyan else CyberSurface)
-                                            .border(1.dp, if (isSel) NeonCyan else CyberBorder, RoundedCornerShape(6.dp))
-                                            .clickable {
-                                                photoIqProfile = iq
-                                                ZverPrefs.setPhotoIqProfile(context, iq)
-                                                onStatusMessage("КАЧЕСТВО ФОТО: ${iq.labelRu}")
-                                            }
-                                            .padding(horizontal = 10.dp, vertical = 6.dp)
-                                            .testTag("settings_iq_${iq.name.lowercase()}")
+                                        selected = photoIqProfile == iq,
+                                        activeBg = NeonCyan,
+                                        activeFg = Color.Black,
+                                        inactiveFg = CyberMuted,
+                                        horizontalPadding = 10,
+                                        modifier = Modifier.testTag("settings_iq_${iq.name.lowercase()}"),
+                                        onClick = {
+                                            photoIqProfile = iq
+                                            ZverPrefs.setPhotoIqProfile(context, iq)
+                                            onStatusMessage("КАЧЕСТВО ФОТО: ${iq.labelRu}")
+                                        }
                                     )
                                 }
                             }
@@ -340,47 +328,37 @@ fun GhostSettingsDialog(
                                     .padding(vertical = 4.dp)
                             ) {
                                 TimeLapseRecorder.SUPPORTED_INTERVALS_MS.forEach { ms ->
-                                    val sel = timeLapseIntervalMs == ms
                                     val label = if (ms < 1000L) "${ms}мс" else "${ms / 1000L}с"
-                                    Text(
+                                    SettingsChip(
                                         text = label,
-                                        color = if (sel) Color.Black else CyberMuted,
-                                        fontFamily = FontFamily.Monospace,
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(6.dp))
-                                            .background(if (sel) NeonCyan else CyberSurface)
-                                            .border(1.dp, if (sel) NeonCyan else CyberBorder, RoundedCornerShape(6.dp))
-                                            .clickable {
-                                                timeLapseIntervalMs = ms
-                                                ZverPrefs.setTimeLapseIntervalMs(context, ms)
-                                                onStatusMessage("ТАЙМЛАПС ИНТЕРВАЛ: $label")
-                                            }
-                                            .padding(horizontal = 10.dp, vertical = 6.dp)
-                                            .testTag("settings_timelapse_interval_$ms")
+                                        selected = timeLapseIntervalMs == ms,
+                                        activeBg = NeonCyan,
+                                        activeFg = Color.Black,
+                                        inactiveFg = CyberMuted,
+                                        horizontalPadding = 10,
+                                        modifier = Modifier.testTag("settings_timelapse_interval_$ms"),
+                                        onClick = {
+                                            timeLapseIntervalMs = ms
+                                            ZverPrefs.setTimeLapseIntervalMs(context, ms)
+                                            onStatusMessage("ТАЙМЛАПС ИНТЕРВАЛ: $label")
+                                        }
                                     )
                                 }
                             }
                             Text("Порог пересвета Зебра (яркость Y): $zebraThreshold", color = CyberMuted, fontSize = 10.sp)
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(vertical = 4.dp)) {
                                 listOf(225, 235, 240, 248).forEach { thr ->
-                                    val sel = zebraThreshold == thr
-                                    Text(
+                                    SettingsChip(
                                         text = thr.toString(),
-                                        color = if (sel) Color.Black else CyberMuted,
-                                        fontFamily = FontFamily.Monospace,
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(6.dp))
-                                            .background(if (sel) NeonYellow else CyberSurface)
-                                            .border(1.dp, if (sel) NeonYellow else CyberBorder, RoundedCornerShape(6.dp))
-                                            .clickable {
-                                                zebraThreshold = thr
-                                                ZverPrefs.setZebraThreshold(context, thr)
-                                            }
-                                            .padding(horizontal = 10.dp, vertical = 5.dp)
+                                        selected = zebraThreshold == thr,
+                                        activeBg = NeonYellow,
+                                        activeFg = Color.Black,
+                                        inactiveFg = CyberMuted,
+                                        horizontalPadding = 10,
+                                        onClick = {
+                                            zebraThreshold = thr
+                                            ZverPrefs.setZebraThreshold(context, thr)
+                                        }
                                     )
                                 }
                             }
@@ -584,22 +562,16 @@ fun GhostSettingsDialog(
                             Text("Лимит неверных PIN до крипто-шредера:", color = CyberMuted, fontSize = 10.sp)
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(vertical = 4.dp)) {
                                 listOf(0 to "Задержка", 5 to "5 попыток", 10 to "10 попыток").forEach { (v, lbl) ->
-                                    val sel = maxFailWipe == v
-                                    Text(
+                                    SettingsChip(
                                         text = lbl,
-                                        color = if (sel) Color.Black else CyberMuted,
-                                        fontFamily = FontFamily.Monospace,
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(6.dp))
-                                            .background(if (sel) CyberRed else CyberSurface)
-                                            .border(1.dp, if (sel) CyberRed else CyberBorder, RoundedCornerShape(6.dp))
-                                            .clickable {
-                                                maxFailWipe = v
-                                                ZverPrefs.setMaxFailedPinWipe(context, v)
-                                            }
-                                            .padding(horizontal = 8.dp, vertical = 5.dp)
+                                        selected = maxFailWipe == v,
+                                        activeBg = CyberRed,
+                                        activeFg = Color.Black,
+                                        inactiveFg = CyberMuted,
+                                        onClick = {
+                                            maxFailWipe = v
+                                            ZverPrefs.setMaxFailedPinWipe(context, v)
+                                        }
                                     )
                                 }
                             }
@@ -613,22 +585,16 @@ fun GhostSettingsDialog(
                                     .padding(vertical = 4.dp)
                             ) {
                                 listOf(0 to "Выкл", 3 to "3 дня", 7 to "7 дней", 14 to "14 дней", 30 to "30 дней").forEach { (d, lbl) ->
-                                    val sel = deadManDays == d
-                                    Text(
+                                    SettingsChip(
                                         text = lbl,
-                                        color = if (sel) Color.Black else CyberMuted,
-                                        fontFamily = FontFamily.Monospace,
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(6.dp))
-                                            .background(if (sel) NeonYellow else CyberSurface)
-                                            .border(1.dp, if (sel) NeonYellow else CyberBorder, RoundedCornerShape(6.dp))
-                                            .clickable {
-                                                deadManDays = d
-                                                ZverPrefs.setDeadManDays(context, d)
-                                            }
-                                            .padding(horizontal = 8.dp, vertical = 5.dp)
+                                        selected = deadManDays == d,
+                                        activeBg = NeonYellow,
+                                        activeFg = Color.Black,
+                                        inactiveFg = CyberMuted,
+                                        onClick = {
+                                            deadManDays = d
+                                            ZverPrefs.setDeadManDays(context, d)
+                                        }
                                     )
                                 }
                             }
@@ -648,33 +614,27 @@ fun GhostSettingsDialog(
                                     .horizontalScroll(rememberScrollState())
                             ) {
                                 CamouflageManager.CamouflageMode.entries.forEach { mode ->
-                                    val sel = currentCamo == mode
                                     val label = mode.labelRu
-                                    Text(
+                                    SettingsChip(
                                         text = label,
-                                        color = if (sel) Color.Black else Color.White,
-                                        fontFamily = FontFamily.Monospace,
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(6.dp))
-                                            .background(if (sel) CyberGreen else CyberSurface)
-                                            .border(1.dp, if (sel) CyberGreen else CyberBorder, RoundedCornerShape(6.dp))
-                                            .clickable {
-                                                if (mode != CamouflageManager.CamouflageMode.ZVER && !GhostCryptoVault.isConfigured(context)) {
-                                                    onStatusMessage("Сначала задайте ПИН-код входа!")
-                                                    onDismiss()
-                                                    onOpenPinSetup()
-                                                } else {
-                                                    CamouflageManager.setCamouflage(context, mode)
-                                                    (context as? Activity)?.let { CamouflageManager.syncTaskDescription(it) }
-                                                    currentCamo = mode
-                                                    onCamouflageChanged(mode)
-                                                    onStatusMessage("ИКОНКА: $label")
-                                                }
+                                        selected = currentCamo == mode,
+                                        activeBg = CyberGreen,
+                                        activeFg = Color.Black,
+                                        inactiveFg = Color.White,
+                                        modifier = Modifier.testTag("settings_camo_${mode.name.lowercase()}"),
+                                        onClick = {
+                                            if (mode != CamouflageManager.CamouflageMode.ZVER && !GhostCryptoVault.isConfigured(context)) {
+                                                onStatusMessage("Сначала задайте ПИН-код входа!")
+                                                onDismiss()
+                                                onOpenPinSetup()
+                                            } else {
+                                                CamouflageManager.setCamouflage(context, mode)
+                                                (context as? Activity)?.let { CamouflageManager.syncTaskDescription(it) }
+                                                currentCamo = mode
+                                                onCamouflageChanged(mode)
+                                                onStatusMessage("ИКОНКА: $label")
                                             }
-                                            .padding(horizontal = 8.dp, vertical = 6.dp)
-                                            .testTag("settings_camo_${mode.name.lowercase()}")
+                                        }
                                     )
                                 }
                             }
@@ -706,24 +666,18 @@ fun GhostSettingsDialog(
                                     .padding(vertical = 4.dp)
                             ) {
                                 ZverPrefs.VolumeKeyAction.values().forEach { act ->
-                                    val sel = volumeAction == act
-                                    Text(
+                                    SettingsChip(
                                         text = act.labelRu,
-                                        color = if (sel) Color.Black else Color.White,
-                                        fontFamily = FontFamily.Monospace,
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(6.dp))
-                                            .background(if (sel) NeonCyan else CyberSurface)
-                                            .border(1.dp, if (sel) NeonCyan else CyberBorder, RoundedCornerShape(6.dp))
-                                            .clickable {
-                                                volumeAction = act
-                                                ZverPrefs.setVolumeKeyAction(context, act)
-                                                onStatusMessage("ГРОМКОСТЬ (±): ${act.labelRu}")
-                                            }
-                                            .padding(horizontal = 8.dp, vertical = 6.dp)
-                                            .testTag("settings_vol_${act.name.lowercase()}")
+                                        selected = volumeAction == act,
+                                        activeBg = NeonCyan,
+                                        activeFg = Color.Black,
+                                        inactiveFg = Color.White,
+                                        modifier = Modifier.testTag("settings_vol_${act.name.lowercase()}"),
+                                        onClick = {
+                                            volumeAction = act
+                                            ZverPrefs.setVolumeKeyAction(context, act)
+                                            onStatusMessage("ГРОМКОСТЬ (±): ${act.labelRu}")
+                                        }
                                     )
                                 }
                             }
@@ -740,7 +694,7 @@ fun GhostSettingsDialog(
                                     },
                                     colors = ButtonDefaults.buttonColors(containerColor = CyberGreenDark),
                                     shape = RoundedCornerShape(6.dp),
-                                    modifier = Modifier.weight(1f).heightIn(min = 44.dp)
+                                    modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp)
                                 ) {
                                     Text("3 PIN (ТРЕВОЖНЫЙ)", color = Color.White, fontFamily = FontFamily.Monospace, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                                 }
@@ -751,7 +705,7 @@ fun GhostSettingsDialog(
                                     },
                                     colors = ButtonDefaults.buttonColors(containerColor = NeonCyan.copy(alpha = 0.2f)),
                                     shape = RoundedCornerShape(6.dp),
-                                    modifier = Modifier.weight(1f).heightIn(min = 44.dp).testTag("settings_open_selftest_btn")
+                                    modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp).testTag("settings_open_selftest_btn")
                                 ) {
                                     Text("🧪 САМОДИАГНОСТИКА", color = NeonCyan, fontFamily = FontFamily.Monospace, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                                 }
@@ -786,7 +740,7 @@ fun GhostSettingsDialog(
                                         onStatusMessage("ОТЧЁТ КАМЕРЫ СКОПИРОВАН (45с)")
                                     },
                                     shape = RoundedCornerShape(6.dp),
-                                    modifier = Modifier.height(40.dp).testTag("copy_camera_diag_button")
+                                    modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("copy_camera_diag_button")
                                 ) {
                                     Text("КОПИРОВАТЬ ОТЧЁТ КАМЕРЫ", color = CyberGreen, fontFamily = FontFamily.Monospace, fontSize = 10.sp)
                                 }
@@ -818,7 +772,7 @@ fun GhostSettingsDialog(
                                                 onStatusMessage("ЛОГ СБОЯ СКОПИРОВАН (45с)")
                                             },
                                             shape = RoundedCornerShape(6.dp),
-                                            modifier = Modifier.height(36.dp).testTag("copy_crash_breadcrumb_button")
+                                            modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("copy_crash_breadcrumb_button")
                                         ) {
                                             Text("📋 КОПИРОВАТЬ ЛОГ", color = NeonCyan, fontFamily = FontFamily.Monospace, fontSize = 10.sp)
                                         }
@@ -828,7 +782,7 @@ fun GhostSettingsDialog(
                                                 lastCrashBreadcrumb = null
                                             },
                                             shape = RoundedCornerShape(6.dp),
-                                            modifier = Modifier.height(36.dp).testTag("clear_crash_breadcrumb_button")
+                                            modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("clear_crash_breadcrumb_button")
                                         ) {
                                             Text("ОЧИСТИТЬ ЛОГ", color = CyberRed, fontFamily = FontFamily.Monospace, fontSize = 10.sp)
                                         }
@@ -1057,22 +1011,18 @@ fun GhostSettingsDialog(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 settingsModelList.take(20).forEach { m ->
-                                    val isCur = selectedModel == m.id
-                                    Text(
+                                    SettingsChip(
                                         text = m.id,
-                                        color = if (isCur) CyberGreen else CyberMuted,
-                                        fontFamily = FontFamily.Monospace,
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(6.dp))
-                                            .background(if (isCur) CyberGreen.copy(alpha = 0.2f) else CyberSurface)
-                                            .border(1.dp, if (isCur) CyberGreen else CyberBorder, RoundedCornerShape(6.dp))
-                                            .clickable {
-                                                ByokManager.saveModelName(context, m.id, activeProvider)
-                                                onStatusMessage("МОДЕЛЬ: ${m.id}")
-                                            }
-                                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                                        selected = selectedModel == m.id,
+                                        activeBg = CyberGreen.copy(alpha = 0.2f),
+                                        activeFg = CyberGreen,
+                                        inactiveFg = CyberMuted,
+                                        activeBorder = CyberGreen,
+                                        horizontalPadding = 10,
+                                        onClick = {
+                                            ByokManager.saveModelName(context, m.id, activeProvider)
+                                            onStatusMessage("МОДЕЛЬ: ${m.id}")
+                                        }
                                     )
                                 }
                             }
@@ -1125,23 +1075,20 @@ fun GhostSettingsDialog(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 VikaRolePreset.values().filter { it != VikaRolePreset.CUSTOM }.forEach { role ->
-                                    val isRoleCur = activeRole == role
-                                    Text(
+                                    SettingsChip(
                                         text = role.titleRu,
-                                        color = if (isRoleCur) Color.Black else NeonCyan,
-                                        fontFamily = FontFamily.Monospace,
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(4.dp))
-                                            .background(if (isRoleCur) NeonCyan else NeonCyan.copy(alpha = 0.15f))
-                                            .border(1.dp, NeonCyan.copy(alpha = if (isRoleCur) 1f else 0.5f), RoundedCornerShape(4.dp))
-                                            .clickable {
-                                                promptDraft = role.promptText
-                                                ByokManager.selectRolePreset(context, role)
-                                                onStatusMessage("РОЛЬ: ${role.titleRu}")
-                                            }
-                                            .padding(horizontal = 8.dp, vertical = 6.dp)
+                                        selected = activeRole == role,
+                                        activeBg = NeonCyan,
+                                        activeFg = Color.Black,
+                                        inactiveBg = NeonCyan.copy(alpha = 0.15f),
+                                        inactiveFg = NeonCyan,
+                                        activeBorder = NeonCyan,
+                                        inactiveBorder = NeonCyan.copy(alpha = 0.5f),
+                                        onClick = {
+                                            promptDraft = role.promptText
+                                            ByokManager.selectRolePreset(context, role)
+                                            onStatusMessage("РОЛЬ: ${role.titleRu}")
+                                        }
                                     )
                                 }
                             }
@@ -1163,6 +1110,15 @@ fun GhostSettingsDialog(
                                 )
                             )
 
+                            Spacer(modifier = Modifier.height(12.dp))
+                            SettingsReasoningSection(
+                                reasoningLevel = reasoningLevel,
+                                onSelectReasoning = { level ->
+                                    ByokManager.selectReasoningLevel(context, level)
+                                    onStatusMessage("РАССУЖДЕНИЕ ИИ: ${level.titleRu}")
+                                }
+                            )
+
                             if (httpLogs.isNotEmpty()) {
                                 Spacer(modifier = Modifier.height(10.dp))
                                 Row(
@@ -1171,14 +1127,17 @@ fun GhostSettingsDialog(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Text("4. СЕТЕВОЙ ЖУРНАЛ (${httpLogs.size}, БЕЗ КЛЮЧЕЙ)", color = NeonCyan, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 10.sp)
-                                    TextButton(onClick = {
-                                        val txt = httpLogs.joinToString("\n") { l ->
-                                            val ts = SimpleDateFormat("HH:mm:ss", Locale.US).format(Date(l.timestampMs))
-                                            "[$ts] ${l.method} ${l.endpoint} -> Код ${l.httpCode} (${l.latencyMs}мс): ${l.detail}"
-                                        }
-                                        SecureClipboard.copySensitive(context, "Zver Network Logs", txt)
-                                        onStatusMessage("СЕТЕВОЙ ЖУРНАЛ СКОПИРОВАН (45с)")
-                                    }) {
+                                    TextButton(
+                                        onClick = {
+                                            val txt = httpLogs.joinToString("\n") { l ->
+                                                val ts = SimpleDateFormat("HH:mm:ss", Locale.US).format(Date(l.timestampMs))
+                                                "[$ts] ${l.method} ${l.endpoint} -> Код ${l.httpCode} (${l.latencyMs}мс): ${l.detail}"
+                                            }
+                                            SecureClipboard.copySensitive(context, "Zver Network Logs", txt)
+                                            onStatusMessage("СЕТЕВОЙ ЖУРНАЛ СКОПИРОВАН (45с)")
+                                        },
+                                        modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                                    ) {
                                         Text("КОПИРОВАТЬ", color = CyberGreen, fontFamily = FontFamily.Monospace, fontSize = 9.sp)
                                     }
                                 }
@@ -1339,7 +1298,7 @@ fun GhostSettingsDialog(
                                             },
                                             enabled = !automationToken.isNullOrBlank(),
                                             shape = RoundedCornerShape(6.dp),
-                                            modifier = Modifier.weight(1f).height(40.dp).testTag("settings_copy_automation_token_btn")
+                                            modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp).testTag("settings_copy_automation_token_btn")
                                         ) {
                                             Text("📋 ТОКЕН", color = CyberGreen, fontFamily = FontFamily.Monospace, fontSize = 10.sp)
                                         }
@@ -1352,7 +1311,7 @@ fun GhostSettingsDialog(
                                                 }
                                             },
                                             shape = RoundedCornerShape(6.dp),
-                                            modifier = Modifier.weight(1f).height(40.dp).testTag("settings_rotate_automation_token_btn")
+                                            modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp).testTag("settings_rotate_automation_token_btn")
                                         ) {
                                             Text("↻ СМЕНИТЬ ТОКЕН", color = NeonYellow, fontFamily = FontFamily.Monospace, fontSize = 10.sp)
                                         }
@@ -1480,7 +1439,7 @@ fun GhostSettingsDialog(
                                     },
                                     colors = ButtonDefaults.buttonColors(containerColor = CyberGreenDark),
                                     shape = RoundedCornerShape(6.dp),
-                                    modifier = Modifier.weight(1f).height(44.dp).testTag("settings_test_capture_broadcast")
+                                    modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp).testTag("settings_test_capture_broadcast")
                                 ) {
                                     Text("⚡ ТЕСТ КАДР", color = Color.White, fontFamily = FontFamily.Monospace, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                                 }
@@ -1496,7 +1455,7 @@ fun GhostSettingsDialog(
                                     },
                                     colors = ButtonDefaults.buttonColors(containerColor = CyberSurface),
                                     shape = RoundedCornerShape(6.dp),
-                                    modifier = Modifier.weight(1f).height(44.dp).testTag("settings_test_torch_broadcast")
+                                    modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp).testTag("settings_test_torch_broadcast")
                                 ) {
                                     Text("🔦 ТЕСТ СВЕТ", color = NeonCyan, fontFamily = FontFamily.Monospace, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                                 }
@@ -1549,8 +1508,8 @@ private fun ModeExplanationCard(
                     onClick = { onSelectMode(modeKey) },
                     colors = ButtonDefaults.buttonColors(containerColor = CyberGreenDark),
                     shape = RoundedCornerShape(4.dp),
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                    modifier = Modifier.height(26.dp)
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp)
                 ) {
                     Text("ВКЛЮЧИТЬ", color = Color.White, fontFamily = FontFamily.Monospace, fontSize = 9.sp, fontWeight = FontWeight.Bold)
                 }
@@ -1558,6 +1517,72 @@ private fun ModeExplanationCard(
         }
         Spacer(modifier = Modifier.height(4.dp))
         Text(desc, color = Color.White, fontSize = 10.sp, lineHeight = 14.sp)
+    }
+}
+
+@Composable
+private fun SettingsReasoningSection(
+    reasoningLevel: ReasoningLevel,
+    onSelectReasoning: (ReasoningLevel) -> Unit
+) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Text(
+            "3Б. ГЛУБИНА РАССУЖДЕНИЯ ИИ",
+            color = CyberGreen,
+            fontFamily = FontFamily.Monospace,
+            fontWeight = FontWeight.Bold,
+            fontSize = 12.sp
+        )
+        Text(
+            "Управляет бюджетом размышлений и длиной ответа для Gemini 2.5/3/4, Claude и OpenAI-совм. моделей.",
+            color = CyberMuted,
+            fontSize = 10.sp,
+            modifier = Modifier.padding(vertical = 4.dp)
+        )
+        ReasoningTriangleDropdown(
+            reasoningLevel = reasoningLevel,
+            buttonTag = "settings_reasoning_dropdown_btn",
+            compact = false,
+            modifier = Modifier.fillMaxWidth(),
+            onSelectReasoning = onSelectReasoning
+        )
+    }
+}
+
+@Composable
+private fun SettingsChip(
+    text: String,
+    selected: Boolean,
+    activeBg: Color,
+    activeFg: Color,
+    inactiveBg: Color = CyberSurface,
+    inactiveFg: Color = CyberMuted,
+    activeBorder: Color = activeBg,
+    inactiveBorder: Color = CyberBorder,
+    fontSizeSp: Float = 10f,
+    horizontalPadding: Int = 8,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .defaultMinSize(minHeight = 48.dp)
+            .clip(RoundedCornerShape(6.dp))
+            .background(if (selected) activeBg else inactiveBg)
+            .border(1.dp, if (selected) activeBorder else inactiveBorder, RoundedCornerShape(6.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = horizontalPadding.dp, vertical = 8.dp)
+    ) {
+        Text(
+            text = text,
+            color = if (selected) activeFg else inactiveFg,
+            fontFamily = FontFamily.Monospace,
+            fontWeight = FontWeight.Bold,
+            fontSize = fontSizeSp.sp,
+            maxLines = 1,
+            softWrap = false
+        )
     }
 }
 
@@ -1590,11 +1615,12 @@ private fun AutomationCommandCard(label: String, cmd: String, onCopy: () -> Unit
 private fun AppBadge(name: String, isInstalled: Boolean, onClick: () -> Unit) {
     Row(
         modifier = Modifier
+            .defaultMinSize(minHeight = 48.dp)
             .clip(RoundedCornerShape(6.dp))
             .background(if (isInstalled) CyberGreen.copy(alpha = 0.15f) else CyberSurface)
             .border(1.dp, if (isInstalled) CyberGreen.copy(alpha = 0.5f) else CyberBorder, RoundedCornerShape(6.dp))
             .clickable(enabled = isInstalled, onClick = onClick)
-            .padding(horizontal = 6.dp, vertical = 4.dp),
+            .padding(horizontal = 8.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(

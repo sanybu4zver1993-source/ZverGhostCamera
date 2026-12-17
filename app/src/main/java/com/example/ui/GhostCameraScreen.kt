@@ -103,6 +103,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
@@ -111,6 +112,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.util.Arrays
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 
@@ -271,6 +273,8 @@ fun GhostCameraScreen(
     var gpuVisorFailed by remember { mutableStateOf(false) }
     val bindingCoordinator = remember { CameraBindingCoordinator(context, scope) }
     val thermalMonitor = remember { ThermalThrottleController.ThermalMonitor(context) }
+    val isScreenDisposed = remember { AtomicBoolean(false) }
+    val cleanupScope = remember { CoroutineScope(SupervisorJob() + Dispatchers.IO) }
     val glRenderer = remember {
         GlVisorDualRenderer { err ->
             scope.launch(Dispatchers.Main) {
@@ -634,7 +638,7 @@ fun GhostCameraScreen(
                         val visorSnap = pendingVisorVideoSnapshot.getAndSet(null)
                         val visorEffKey = visorSnap?.key ?: capturedKey
                         val visorEffProfile = visorSnap?.profile ?: capturedProfile
-                        CoroutineScope(Dispatchers.IO).launch {
+                        cleanupScope.launch {
                             var rawMp4: File? = null
                             try {
                                 rawMp4 = visorVideoRecorder.stopAndFinalize(
@@ -652,13 +656,17 @@ fun GhostCameraScreen(
                                             explicitKey = visorEffKey,
                                             explicitProfile = visorEffProfile
                                         )
-                                        val newCount = GhostCryptoVault.totalVaultItemsCount(context)
-                                        withContext(Dispatchers.Main) {
-                                            vaultCount = newCount
-                                            lastStatusMessage = if (isClean) {
-                                                "🎥 ВИЗОР MP4 СОХРАНЁН ПЕРЕД УХОДОМ [#$newCount]"
-                                            } else {
-                                                "⚠ ВИЗОР MP4 В КАРАНТИНЕ (НЕ ОЧИЩЕН) [#$newCount]"
+                                        if (!isScreenDisposed.get()) {
+                                            val newCount = GhostCryptoVault.totalVaultItemsCount(context)
+                                            withContext(Dispatchers.Main) {
+                                                if (!isScreenDisposed.get()) {
+                                                    vaultCount = newCount
+                                                    lastStatusMessage = if (isClean) {
+                                                        "🎥 ВИЗОР MP4 СОХРАНЁН ПЕРЕД УХОДОМ [#$newCount]"
+                                                    } else {
+                                                        "⚠ ВИЗОР MP4 В КАРАНТИНЕ (НЕ ОЧИЩЕН) [#$newCount]"
+                                                    }
+                                                }
                                             }
                                         }
                                     }
@@ -680,7 +688,7 @@ fun GhostCameraScreen(
                         val tlSnap = pendingTimeLapseSnapshot.getAndSet(null)
                         val tlEffKey = tlSnap?.key ?: capturedKey
                         val tlEffProfile = tlSnap?.profile ?: capturedProfile
-                        CoroutineScope(Dispatchers.IO).launch {
+                        cleanupScope.launch {
                             try {
                                 val finalized = try { timeLapseRecorder.stopAndFinalize() } catch (_: Exception) { null }
                                 val rawMp4 = finalized ?: staleTemp?.takeIf { it.exists() && it.length() > 0L }
@@ -767,6 +775,7 @@ fun GhostCameraScreen(
         antiBlurEngine.start()
         thermalMonitor.start()
         onDispose {
+            isScreenDisposed.set(true)
             thermalMonitor.stop()
             bindingCoordinator.cancelPendingWatchdog()
             antiBlurEngine.onSnatchDetected = null
@@ -775,7 +784,7 @@ fun GhostCameraScreen(
             antiBlurEngine.stop()
             try { activeRecording?.stop() } catch (_: Exception) {}
             if (visorVideoRecorder.isRecording) {
-                CoroutineScope(Dispatchers.IO).launch {
+                cleanupScope.launch {
                     try {
                         visorVideoRecorder.stopAndFinalize(
                             onBeforeSignalEos = { glRenderer.detachEncoderSurfaceBlocking() }
@@ -788,7 +797,7 @@ fun GhostCameraScreen(
                 timeLapseJob = null
                 val staleTemp = timeLapseTempFile
                 timeLapseTempFile = null
-                CoroutineScope(Dispatchers.IO).launch {
+                cleanupScope.launch {
                     try {
                         timeLapseRecorder.stopAndFinalize()?.let { GhostCryptoVault.shredFile(it) }
                         staleTemp?.let { GhostCryptoVault.shredFile(it) }
@@ -864,7 +873,8 @@ fun GhostCameraScreen(
                                         imageMimeType = twoStage.fullMimeType,
                                         extraImages = extras,
                                         endpointOrAccountId = ByokManager.getProviderEndpointConfig(context, activeProvider),
-                                        transportConfig = ByokManager.getTransportConfig(context)
+                                        transportConfig = ByokManager.getTransportConfig(context),
+                                        reasoningLevel = ByokManager.getReasoningLevel(context)
                                     )
                                     aiRes.onSuccess { ok ->
                                         SentinelEngine.logEvent(
@@ -2660,11 +2670,11 @@ fun GhostCameraScreen(
                                     if (ram) {
                                         GhostCryptoVault.addRamShot(bytes.clone(), isVideo = false)
                                     } else {
-                                        val (_, cos) = GhostCryptoVault.openEncryptedOutputStream(
-                                            context,
+                                        GhostCryptoVault.writeDecryptedBytesToGcfCopy(
+                                            context = context,
+                                            plainBytes = bytes,
                                             prefix = GhostCryptoVault.MEDIA_PHOTO
                                         )
-                                        cos.use { it.write(bytes); it.flush() }
                                         val vol = if (GhostCryptoVault.activeProfile == GhostCryptoVault.VaultProfile.MAIN) {
                                             MonoVaultEngine.VolumeType.MASTER
                                         } else {

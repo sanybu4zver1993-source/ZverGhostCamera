@@ -28,6 +28,7 @@ import androidx.compose.ui.unit.sp
 import com.example.assist.AiProvider
 import com.example.assist.AiProviderCatalog
 import com.example.assist.ByokManager
+import com.example.assist.ReasoningLevel
 import com.example.assist.VikaRolePreset
 
 private val CtrlCard = Color(0xFF10171E)
@@ -38,7 +39,7 @@ private val CtrlAmber = Color(0xFFFFC107)
 private val CtrlMuted = Color(0xFF8FA3B0)
 
 /**
- * Compact 3-dropdown selector bar (Провайдер ▼ / Модель ▼ / Роль ▼)
+ * Compact 2x2 dropdown selector grid (Провайдер ▼ / Модель ▼ + Роль ▼ / Рассуждение ▼)
  * designed to fit cleanly inside the Tasks tab on 360dp phones with >=48dp touch targets.
  */
 @Composable
@@ -49,42 +50,62 @@ internal fun VikaCompactAiSelectorStrip(
     selectedModel: String,
     discoveredModels: List<ByokManager.DiscoveredModel>,
     activeRole: VikaRolePreset,
+    reasoningLevel: ReasoningLevel = ReasoningLevel.AUTO,
     onSelectProvider: (AiProvider) -> Unit,
     onSelectModel: (String) -> Unit,
-    onSelectRole: (VikaRolePreset) -> Unit
+    onSelectRole: (VikaRolePreset) -> Unit,
+    onSelectReasoning: (ReasoningLevel) -> Unit = {}
 ) {
-    Row(
+    Column(
         modifier = Modifier
             .fillMaxWidth()
             .testTag("vika_selector_strip"),
-        horizontalArrangement = Arrangement.spacedBy(5.dp),
-        verticalAlignment = Alignment.CenterVertically
+        verticalArrangement = Arrangement.spacedBy(5.dp)
     ) {
-        ProviderTriangleDropdown(
-            activeProvider = activeProvider,
-            configuredProviders = configuredProviders,
-            hasActiveKey = hasActiveKey,
-            buttonTag = "vika_provider_dropdown_btn",
-            compact = true,
-            modifier = Modifier.weight(0.95f),
-            onSelectProvider = onSelectProvider
-        )
-        ModelTriangleDropdown(
-            activeProvider = activeProvider,
-            selectedModel = selectedModel,
-            discoveredModels = discoveredModels,
-            buttonTag = "vika_model_dropdown_btn",
-            compact = true,
-            modifier = Modifier.weight(1.25f),
-            onSelectModel = onSelectModel
-        )
-        RoleTriangleDropdown(
-            activeRole = activeRole,
-            buttonTag = "vika_role_dropdown_btn",
-            compact = true,
-            modifier = Modifier.weight(1.0f),
-            onSelectRole = onSelectRole
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            ProviderTriangleDropdown(
+                activeProvider = activeProvider,
+                configuredProviders = configuredProviders,
+                hasActiveKey = hasActiveKey,
+                buttonTag = "vika_provider_dropdown_btn",
+                compact = true,
+                modifier = Modifier.weight(0.95f),
+                onSelectProvider = onSelectProvider
+            )
+            ModelTriangleDropdown(
+                activeProvider = activeProvider,
+                selectedModel = selectedModel,
+                discoveredModels = discoveredModels,
+                buttonTag = "vika_model_dropdown_btn",
+                compact = true,
+                modifier = Modifier.weight(1.25f),
+                onSelectModel = onSelectModel
+            )
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            RoleTriangleDropdown(
+                activeRole = activeRole,
+                buttonTag = "vika_role_dropdown_btn",
+                compact = true,
+                modifier = Modifier.weight(1.1f),
+                onSelectRole = onSelectRole
+            )
+            ReasoningTriangleDropdown(
+                reasoningLevel = reasoningLevel,
+                buttonTag = "vika_reasoning_dropdown_btn",
+                compact = true,
+                modifier = Modifier.weight(0.95f),
+                onSelectReasoning = onSelectReasoning
+            )
+        }
     }
 }
 
@@ -427,6 +448,111 @@ internal fun RoleTriangleDropdown(
                     onClick = {
                         expanded = false
                         onSelectRole(role)
+                    }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun ReasoningTriangleDropdown(
+    reasoningLevel: ReasoningLevel,
+    buttonTag: String,
+    compact: Boolean,
+    modifier: Modifier = Modifier,
+    onSelectReasoning: (ReasoningLevel) -> Unit
+) {
+    var expanded by remember { mutableStateOf(false) }
+
+    Box(modifier = modifier) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .defaultMinSize(minHeight = 48.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(CtrlCard)
+                .border(1.dp, CtrlCyan.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
+                .clickable { expanded = true }
+                .padding(horizontal = if (compact) 8.dp else 12.dp, vertical = 6.dp)
+                .testTag(buttonTag),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                if (!compact) {
+                    Text(
+                        text = "УРОВЕНЬ РАССУЖДЕНИЯ ИИ",
+                        color = CtrlMuted,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 8.sp
+                    )
+                }
+                Text(
+                    text = if (compact) "Думка: ${reasoningLevel.shortRu}" else reasoningLevel.titleRu,
+                    color = CtrlCyan,
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = if (compact) 10.sp else 11.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Icon(
+                imageVector = Icons.Default.ArrowDropDown,
+                contentDescription = "Выбрать уровень рассуждения",
+                tint = CtrlCyan,
+                modifier = Modifier.size(20.dp)
+            )
+        }
+
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+            modifier = Modifier
+                .widthIn(min = 230.dp, max = 300.dp)
+                .background(CtrlCard)
+                .border(1.dp, CtrlBorder, RoundedCornerShape(12.dp))
+        ) {
+            ReasoningLevel.values().forEach { level ->
+                val isCur = level == reasoningLevel
+                DropdownMenuItem(
+                    modifier = Modifier.testTag("vika_reasoning_option_${level.id}"),
+                    text = {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f).padding(end = 6.dp)) {
+                                Text(
+                                    text = level.titleRu,
+                                    color = if (isCur) CtrlGreen else Color.White,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 11.sp
+                                )
+                                Text(
+                                    text = level.subtitleRu,
+                                    color = CtrlMuted,
+                                    fontSize = 9.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            if (isCur) {
+                                Icon(
+                                    imageVector = Icons.Default.Check,
+                                    contentDescription = "Выбран",
+                                    tint = CtrlGreen,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+                    },
+                    onClick = {
+                        expanded = false
+                        onSelectReasoning(level)
                     }
                 )
             }

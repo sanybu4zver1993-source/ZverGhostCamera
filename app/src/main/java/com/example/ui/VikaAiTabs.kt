@@ -39,6 +39,7 @@ import com.example.assist.AiProvider
 import com.example.assist.AiProviderCatalog
 import com.example.assist.ByokManager
 import com.example.assist.GeminiByokClient
+import com.example.assist.ReasoningLevel
 import com.example.assist.VikaRolePreset
 import com.example.camera.VideoKeyframeExtractor
 import com.example.privacy.LocalSymbiosisCvEngine
@@ -90,9 +91,11 @@ internal fun ColumnScope.VikaTasksTabContent(
     selectedModel: String,
     discoveredModels: List<ByokManager.DiscoveredModel>,
     activeRole: VikaRolePreset,
+    reasoningLevel: ReasoningLevel = ReasoningLevel.AUTO,
     onSelectProvider: (AiProvider) -> Unit,
     onSelectModel: (String) -> Unit,
     onSelectRole: (VikaRolePreset) -> Unit,
+    onSelectReasoning: (ReasoningLevel) -> Unit = {},
     hasKey: Boolean,
     isOnlineNow: Boolean,
     hasMediaSource: Boolean,
@@ -117,51 +120,21 @@ internal fun ColumnScope.VikaTasksTabContent(
     onStatusMessage: (String) -> Unit
 ) {
     val chatListState = rememberLazyListState()
-    LaunchedEffect(chatFeed.firstOrNull()?.id, isGenerating) {
-        if (chatFeed.isNotEmpty() || isGenerating) {
-            chatListState.animateScrollToItem(0)
-        }
-    }
+    val hasHeaderOfflineBanner = !hasKey || !isOnlineNow
+    val hasMediaControls = externalVideoFile != null || hasMediaSource
+    val hasMediaPreviewBar = (frameMode != AiFrameMode.TEXT_ONLY && externalVideoFile != null) ||
+        (frameMode != AiFrameMode.TEXT_ONLY && externalVideoFile == null && hasMediaSource)
+    val hasErrorBanner = !lastCloudErrorBanner.isNullOrBlank()
+    val chatFeedStartIndex = 1 +
+        (if (hasHeaderOfflineBanner) 1 else 0) +
+        (if (hasMediaControls) 1 else 0) +
+        (if (hasMediaPreviewBar) 1 else 0) +
+        (if (hasErrorBanner) 1 else 0)
 
-    if (!hasKey || !isOnlineNow) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(TabCard, RoundedCornerShape(10.dp))
-                .border(1.dp, TabAmber.copy(alpha = 0.55f), RoundedCornerShape(10.dp))
-                .padding(horizontal = 10.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(modifier = Modifier.weight(1f).padding(end = 6.dp)) {
-                Text(
-                    text = if (!isOnlineNow) "🔴 ОФЛАЙН • 6 МАЛИПУСИКОВ ГОТОВЫ" else "⚡ ОФЛАЙН-МАЛИПУСИКИ АКТИВНЫ",
-                    color = TabAmber,
-                    fontFamily = FontFamily.Monospace,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 10.sp
-                )
-                Text(
-                    text = if (!isOnlineNow) "Сеть не нужна — жми чип снизу" else "Работают без ключа; ключ ${activeProvider.shortBadge} — для облака",
-                    color = Color.White,
-                    fontSize = 9.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            if (!hasKey) {
-                Button(
-                    onClick = onSwitchToKeysTab,
-                    colors = ButtonDefaults.buttonColors(containerColor = TabCyan),
-                    shape = RoundedCornerShape(8.dp),
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
-                    modifier = Modifier.height(34.dp)
-                ) {
-                    Text("🔑 КЛЮЧ", color = Color.Black, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 10.sp)
-                }
-            }
+    LaunchedEffect(chatFeed.firstOrNull()?.id, isGenerating, chatFeedStartIndex) {
+        if (chatFeed.isNotEmpty() || isGenerating) {
+            chatListState.animateScrollToItem(chatFeedStartIndex)
         }
-        Spacer(modifier = Modifier.height(6.dp))
     }
 
     VikaCompactAiSelectorStrip(
@@ -171,111 +144,159 @@ internal fun ColumnScope.VikaTasksTabContent(
         selectedModel = selectedModel,
         discoveredModels = discoveredModels,
         activeRole = activeRole,
+        reasoningLevel = reasoningLevel,
         onSelectProvider = onSelectProvider,
         onSelectModel = onSelectModel,
-        onSelectRole = onSelectRole
+        onSelectRole = onSelectRole,
+        onSelectReasoning = onSelectReasoning
     )
     Spacer(modifier = Modifier.height(6.dp))
-
-    if (externalVideoFile != null) {
-        VikaVideoModeSelectorRow(
-            frameMode = frameMode,
-            videoEnableCrop = videoEnableCrop,
-            onFrameModeChange = onFrameModeChange,
-            onVideoCropToggle = onVideoCropToggle
-        )
-        Spacer(modifier = Modifier.height(6.dp))
-    } else if (hasMediaSource) {
-        VikaPhotoModeSelectorRow(
-            frameMode = frameMode,
-            onFrameModeChange = onFrameModeChange
-        )
-        Spacer(modifier = Modifier.height(6.dp))
-    }
-
-    if (frameMode != AiFrameMode.TEXT_ONLY && externalVideoFile != null) {
-        VikaVideoPreviewBar(externalVideoFile = externalVideoFile)
-        Spacer(modifier = Modifier.height(6.dp))
-    } else if (frameMode != AiFrameMode.TEXT_ONLY && externalVideoFile == null && hasMediaSource) {
-        VikaFramePreviewBar(
-            externalBitmap = externalBitmap,
-            stagedPreview = stagedPreview,
-            isCapturingPreview = isCapturingPreview,
-            isGenerating = isGenerating,
-            onClearPreview = onClearStagedPreview,
-            onCapturePreview = onCapturePreview
-        )
-        Spacer(modifier = Modifier.height(6.dp))
-    }
-
-    FlowRow(
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("vika_quick_tasks_flow"),
-        horizontalArrangement = Arrangement.spacedBy(5.dp),
-        verticalArrangement = Arrangement.spacedBy(5.dp)
-    ) {
-        VikaQuickTaskChip("⚡ Малипусики Офлайн") {
-            onExecuteTask("Полный локальный разбор малипусиками", true, false, true, null)
-        }
-        VikaQuickTaskChip("🛰️ Сканер угроз") {
-            onExecuteTask("Проверка угроз устройства: внешние экраны, отладка, сети", false, false, true, null)
-        }
-        VikaQuickTaskChip("👁️ Разбор кадра") {
-            onExecuteTask("Разбери что на кадре: ключевые детали, риски и чё делать дальше.", frameMode != AiFrameMode.TEXT_ONLY, false, false, null)
-        }
-        VikaQuickTaskChip("🛡️ Дозор-триаж") {
-            onExecuteTask("Оцени обстановку на кадре: кто в кадре, форма или гражданка, уровень угрозы.", frameMode != AiFrameMode.TEXT_ONLY, false, false, ByokManager.PROMPT_SENTINEL)
-        }
-        VikaQuickTaskChip("📝 Чтение текста") {
-            onExecuteTask("Вытащи весь текст, даты, цифры и печати без выдумок.", frameMode != AiFrameMode.TEXT_ONLY, false, false, ByokManager.PROMPT_OCR)
-        }
-        VikaQuickTaskChip("🚗 Поиск утечек") {
-            onExecuteTask("Проверь на палево: номера, вывески, ориентиры, лица, отражения.", frameMode != AiFrameMode.TEXT_ONLY, false, false, ByokManager.PROMPT_OSINT)
-        }
-        VikaQuickTaskChip("📊 Аудит статы") {
-            onExecuteTask("Сделай краткий аудит нашей текущей статистики и защиты.", false, true, false, ByokManager.PROMPT_ANALYTICS)
-        }
-    }
-
-    Spacer(modifier = Modifier.height(6.dp))
-
-    if (!lastCloudErrorBanner.isNullOrBlank()) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(TabRed.copy(alpha = 0.14f), RoundedCornerShape(10.dp))
-                .border(1.dp, TabRed.copy(alpha = 0.7f), RoundedCornerShape(10.dp))
-                .padding(horizontal = 10.dp, vertical = 6.dp)
-                .testTag("vika_cloud_error_banner"),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Text(
-                text = "⚠️ $lastCloudErrorBanner",
-                color = TabRed,
-                fontSize = 10.sp,
-                lineHeight = 13.sp,
-                modifier = Modifier.weight(1f)
-            )
-            IconButton(
-                onClick = onDismissCloudErrorBanner,
-                modifier = Modifier.size(36.dp)
-            ) {
-                Icon(Icons.Default.Close, contentDescription = "Скрыть ошибку", tint = TabRed, modifier = Modifier.size(16.dp))
-            }
-        }
-        Spacer(modifier = Modifier.height(6.dp))
-    }
 
     LazyColumn(
         state = chatListState,
         modifier = Modifier
             .weight(1f)
-            .heightIn(min = 72.dp)
+            .heightIn(min = 120.dp)
             .fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
+        if (hasHeaderOfflineBanner) {
+            item(key = "vika_offline_banner") {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(TabCard, RoundedCornerShape(10.dp))
+                        .border(1.dp, TabAmber.copy(alpha = 0.55f), RoundedCornerShape(10.dp))
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 6.dp)) {
+                        Text(
+                            text = if (!isOnlineNow) "🔴 ОФЛАЙН • 6 МАЛИПУСИКОВ ГОТОВЫ" else "⚡ ОФЛАЙН-МАЛИПУСИКИ АКТИВНЫ",
+                            color = TabAmber,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 10.sp
+                        )
+                        Text(
+                            text = if (!isOnlineNow) "Сеть не нужна — жми чип снизу" else "Работают без ключа; ключ ${activeProvider.shortBadge} — для облака",
+                            color = Color.White,
+                            fontSize = 9.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    if (!hasKey) {
+                        Button(
+                            onClick = onSwitchToKeysTab,
+                            colors = ButtonDefaults.buttonColors(containerColor = TabCyan),
+                            shape = RoundedCornerShape(8.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                            modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                        ) {
+                            Text("🔑 КЛЮЧ", color = Color.Black, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 10.sp)
+                        }
+                    }
+                }
+            }
+        }
+
+        if (externalVideoFile != null) {
+            item(key = "vika_video_mode_row") {
+                VikaVideoModeSelectorRow(
+                    frameMode = frameMode,
+                    videoEnableCrop = videoEnableCrop,
+                    onFrameModeChange = onFrameModeChange,
+                    onVideoCropToggle = onVideoCropToggle
+                )
+            }
+        } else if (hasMediaSource) {
+            item(key = "vika_photo_mode_row") {
+                VikaPhotoModeSelectorRow(
+                    frameMode = frameMode,
+                    onFrameModeChange = onFrameModeChange
+                )
+            }
+        }
+
+        if (frameMode != AiFrameMode.TEXT_ONLY && externalVideoFile != null) {
+            item(key = "vika_video_preview_item") {
+                VikaVideoPreviewBar(externalVideoFile = externalVideoFile)
+            }
+        } else if (frameMode != AiFrameMode.TEXT_ONLY && externalVideoFile == null && hasMediaSource) {
+            item(key = "vika_frame_preview_item") {
+                VikaFramePreviewBar(
+                    externalBitmap = externalBitmap,
+                    stagedPreview = stagedPreview,
+                    isCapturingPreview = isCapturingPreview,
+                    isGenerating = isGenerating,
+                    onClearPreview = onClearStagedPreview,
+                    onCapturePreview = onCapturePreview
+                )
+            }
+        }
+
+        item(key = "vika_quick_tasks_item") {
+            FlowRow(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("vika_quick_tasks_flow"),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                VikaQuickTaskChip("⚡ Малипусики Офлайн") {
+                    onExecuteTask("Полный локальный разбор малипусиками", true, false, true, null)
+                }
+                VikaQuickTaskChip("🛰️ Сканер угроз") {
+                    onExecuteTask("Проверка угроз устройства: внешние экраны, отладка, сети", false, false, true, null)
+                }
+                VikaQuickTaskChip("👁️ Разбор кадра") {
+                    onExecuteTask("Разбери что на кадре: ключевые детали, риски и чё делать дальше.", frameMode != AiFrameMode.TEXT_ONLY, false, false, null)
+                }
+                VikaQuickTaskChip("🛡️ Дозор-триаж") {
+                    onExecuteTask("Оцени обстановку на кадре: кто в кадре, форма или гражданка, уровень угрозы.", frameMode != AiFrameMode.TEXT_ONLY, false, false, ByokManager.PROMPT_SENTINEL)
+                }
+                VikaQuickTaskChip("📝 Чтение текста") {
+                    onExecuteTask("Вытащи весь текст, даты, цифры и печати без выдумок.", frameMode != AiFrameMode.TEXT_ONLY, false, false, ByokManager.PROMPT_OCR)
+                }
+                VikaQuickTaskChip("🚗 Поиск утечек") {
+                    onExecuteTask("Проверь на палево: номера, вывески, ориентиры, лица, отражения.", frameMode != AiFrameMode.TEXT_ONLY, false, false, ByokManager.PROMPT_OSINT)
+                }
+                VikaQuickTaskChip("📊 Аудит статы") {
+                    onExecuteTask("Сделай краткий аудит нашей текущей статистики и защиты.", false, true, false, ByokManager.PROMPT_ANALYTICS)
+                }
+            }
+        }
+
+        if (hasErrorBanner) {
+            item(key = "vika_cloud_error_banner_item") {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(TabRed.copy(alpha = 0.14f), RoundedCornerShape(10.dp))
+                        .border(1.dp, TabRed.copy(alpha = 0.7f), RoundedCornerShape(10.dp))
+                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                        .testTag("vika_cloud_error_banner"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "⚠️ $lastCloudErrorBanner",
+                        color = TabRed,
+                        fontSize = 10.sp,
+                        lineHeight = 13.sp,
+                        modifier = Modifier.weight(1f)
+                    )
+                    IconButton(
+                        onClick = onDismissCloudErrorBanner
+                    ) {
+                        Icon(Icons.Default.Close, contentDescription = "Скрыть ошибку", tint = TabRed, modifier = Modifier.size(16.dp))
+                    }
+                }
+            }
+        }
+
         if (isGenerating) {
             item(key = "vika_generating_banner") {
                 Row(
@@ -298,15 +319,15 @@ internal fun ColumnScope.VikaTasksTabContent(
             }
         }
         if (chatFeed.isEmpty() && !isGenerating) {
-            item {
+            item(key = "vika_empty_hint") {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(vertical = 12.dp),
+                        .padding(vertical = 8.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    Icon(Icons.Default.Psychology, contentDescription = "Вика", tint = TabCyan.copy(alpha = 0.7f), modifier = Modifier.size(36.dp))
-                    Spacer(modifier = Modifier.height(6.dp))
+                    Icon(Icons.Default.Psychology, contentDescription = "Вика", tint = TabCyan.copy(alpha = 0.7f), modifier = Modifier.size(32.dp))
+                    Spacer(modifier = Modifier.height(4.dp))
                     val hintText = if (externalVideoFile != null) {
                         "Режим разбора видео:\n" +
                             "• «🎬 ВИДЕО (≤2м / 5к)» -> достаёт до 5 ключевых кадров по всему ролику (очищены от скрытых меток)\n" +
@@ -400,7 +421,7 @@ private fun VikaVideoModeSelectorRow(
         Box(
             modifier = Modifier
                 .weight(1.3f)
-                .height(38.dp)
+                .defaultMinSize(minHeight = 48.dp)
                 .clip(RoundedCornerShape(8.dp))
                 .background(if (vidSel) TabGreen.copy(alpha = 0.2f) else TabCard)
                 .border(1.dp, if (vidSel) TabGreen else TabBorder, RoundedCornerShape(8.dp))
@@ -413,7 +434,7 @@ private fun VikaVideoModeSelectorRow(
             Box(
                 modifier = Modifier
                     .weight(0.9f)
-                    .height(38.dp)
+                    .defaultMinSize(minHeight = 48.dp)
                     .clip(RoundedCornerShape(8.dp))
                     .background(if (videoEnableCrop) TabAmber.copy(alpha = 0.2f) else TabCard)
                     .border(1.dp, if (videoEnableCrop) TabAmber else TabBorder, RoundedCornerShape(8.dp))
@@ -426,7 +447,7 @@ private fun VikaVideoModeSelectorRow(
         Box(
             modifier = Modifier
                 .weight(0.8f)
-                .height(38.dp)
+                .defaultMinSize(minHeight = 48.dp)
                 .clip(RoundedCornerShape(8.dp))
                 .background(if (!vidSel) TabCyan.copy(alpha = 0.2f) else TabCard)
                 .border(1.dp, if (!vidSel) TabCyan else TabBorder, RoundedCornerShape(8.dp))
@@ -461,7 +482,7 @@ private fun VikaPhotoModeSelectorRow(
                 val sel = frameMode == m
                 Box(
                     modifier = Modifier
-                        .height(38.dp)
+                        .defaultMinSize(minHeight = 48.dp)
                         .clip(RoundedCornerShape(8.dp))
                         .background(if (sel) accent.copy(alpha = 0.28f) else TabCard)
                         .border(if (sel) 1.5.dp else 1.dp, if (sel) accent else TabBorder, RoundedCornerShape(8.dp))
@@ -578,7 +599,7 @@ private fun VikaFramePreviewBar(
                 colors = ButtonDefaults.buttonColors(containerColor = TabCyan),
                 shape = RoundedCornerShape(8.dp),
                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                modifier = Modifier.height(44.dp).testTag("vika_capture_preview_btn")
+                modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("vika_capture_preview_btn")
             ) {
                 Text(
                     if (isCapturingPreview) "..." else "📷 КАДР",
@@ -885,6 +906,7 @@ internal fun ColumnScope.VikaKeysModelsTabContent(
     configuredProviders: Set<AiProvider>,
     providerEndpoint: String,
     activeRole: VikaRolePreset,
+    reasoningLevel: ReasoningLevel = ReasoningLevel.AUTO,
     hasKey: Boolean,
     isStrongBoxSupported: Boolean,
     isOrbotInstalled: Boolean,
@@ -899,6 +921,7 @@ internal fun ColumnScope.VikaKeysModelsTabContent(
     httpLogs: List<ByokManager.SanitizedHttpLog>,
     onSelectProvider: (AiProvider) -> Unit,
     onSelectRole: (VikaRolePreset) -> Unit,
+    onSelectReasoning: (ReasoningLevel) -> Unit = {},
     onTriggerModelDiscovery: (CharArray?) -> Unit,
     onDeleteKey: () -> Unit,
     onStatusMessage: (String) -> Unit
@@ -1095,33 +1118,25 @@ internal fun ColumnScope.VikaKeysModelsTabContent(
         ) {
             ByokManager.TransportMode.values().forEach { tm ->
                 val sel = transportConfig.mode == tm
-                Text(
-                    text = tm.badgeRu,
-                    color = if (sel) Color.Black else TabMuted,
-                    fontFamily = FontFamily.Monospace,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 10.sp,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(if (sel) TabGreen else TabCard)
-                        .border(1.dp, if (sel) TabGreen else TabBorder, RoundedCornerShape(8.dp))
-                        .clickable {
-                            proxyProbeResult = null
-                            val next = when (tm) {
-                                ByokManager.TransportMode.DIRECT_TLS -> transportConfig.copy(mode = tm)
-                                ByokManager.TransportMode.TOR_ORBOT_SOCKS5 -> ByokManager.ProxyTransportConfig(
-                                    mode = tm,
-                                    host = ByokManager.DEFAULT_TOR_HOST,
-                                    port = ByokManager.DEFAULT_TOR_PORT
-                                )
-                                ByokManager.TransportMode.CUSTOM_SOCKS5 -> transportConfig.copy(mode = tm)
-                            }
-                            ByokManager.saveTransportConfig(context, next)
-                            onStatusMessage("КАНАЛ: ${next.describeShort()}")
-                        }
-                        .padding(horizontal = 10.dp, vertical = 7.dp)
-                        .testTag("byok_transport_${tm.name.lowercase()}")
-                )
+                VikaSelectableChip(
+                    label = tm.badgeRu,
+                    selected = sel,
+                    accent = TabGreen,
+                    modifier = Modifier.testTag("byok_transport_${tm.name.lowercase()}")
+                ) {
+                    proxyProbeResult = null
+                    val next = when (tm) {
+                        ByokManager.TransportMode.DIRECT_TLS -> transportConfig.copy(mode = tm)
+                        ByokManager.TransportMode.TOR_ORBOT_SOCKS5 -> ByokManager.ProxyTransportConfig(
+                            mode = tm,
+                            host = ByokManager.DEFAULT_TOR_HOST,
+                            port = ByokManager.DEFAULT_TOR_PORT
+                        )
+                        ByokManager.TransportMode.CUSTOM_SOCKS5 -> transportConfig.copy(mode = tm)
+                    }
+                    ByokManager.saveTransportConfig(context, next)
+                    onStatusMessage("КАНАЛ: ${next.describeShort()}")
+                }
             }
         }
         if (transportConfig.mode != ByokManager.TransportMode.DIRECT_TLS) {
@@ -1199,7 +1214,7 @@ internal fun ColumnScope.VikaKeysModelsTabContent(
                     enabled = !isProbingProxy,
                     colors = ButtonDefaults.buttonColors(containerColor = TabCard),
                     shape = RoundedCornerShape(8.dp),
-                    modifier = Modifier.height(40.dp).testTag("byok_probe_proxy_btn")
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("byok_probe_proxy_btn")
                 ) {
                     Text(
                         text = if (isProbingProxy) "ПРОВЕРКА..." else "🔌 ПРОВЕРИТЬ ПРОКСИ",
@@ -1280,19 +1295,13 @@ internal fun ColumnScope.VikaKeysModelsTabContent(
         ) {
             listOf("ALL" to "Все", "FAST" to "Быстрые", "VISION" to "Зрение", "PRO" to "Мощные", "FREE" to "Free").forEach { (k, lbl) ->
                 val sel = modelFilter == k
-                Text(
-                    text = lbl,
-                    color = if (sel) Color.Black else TabMuted,
-                    fontFamily = FontFamily.Monospace,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 10.sp,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(if (sel) TabCyan else TabCard)
-                        .border(1.dp, if (sel) TabCyan else TabBorder, RoundedCornerShape(8.dp))
-                        .clickable { modelFilter = k }
-                        .padding(horizontal = 10.dp, vertical = 6.dp)
-                )
+                VikaSelectableChip(
+                    label = lbl,
+                    selected = sel,
+                    accent = TabCyan
+                ) {
+                    modelFilter = k
+                }
             }
         }
 
@@ -1434,19 +1443,13 @@ internal fun ColumnScope.VikaKeysModelsTabContent(
         ) {
             VikaRolePreset.values().filter { it != VikaRolePreset.CUSTOM }.forEach { preset ->
                 val isRoleSel = activeRole == preset
-                Text(
-                    text = preset.titleRu,
-                    color = if (isRoleSel) Color.Black else TabCyan,
-                    fontFamily = FontFamily.Monospace,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 10.sp,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(if (isRoleSel) TabCyan else TabCyan.copy(alpha = 0.14f))
-                        .border(1.dp, TabCyan.copy(alpha = if (isRoleSel) 1f else 0.45f), RoundedCornerShape(8.dp))
-                        .clickable { onSelectRole(preset) }
-                        .padding(horizontal = 10.dp, vertical = 6.dp)
-                )
+                VikaSelectableChip(
+                    label = preset.titleRu,
+                    selected = isRoleSel,
+                    accent = TabCyan
+                ) {
+                    onSelectRole(preset)
+                }
             }
         }
 
@@ -1462,6 +1465,22 @@ internal fun ColumnScope.VikaKeysModelsTabContent(
                 focusedTextColor = Color.White,
                 unfocusedTextColor = Color.White
             )
+        )
+
+        HorizontalDivider(color = TabBorder)
+
+        Text("3Б. ГЛУБИНА РАССУЖДЕНИЯ ИИ", color = TabGreen, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+        Text(
+            text = "Авто = быстрый баланс; Лёгкое/Среднее/Максимум — глубже думает (на неподдерживаемых моделях отключается автоматически).",
+            color = TabMuted,
+            fontSize = 10.sp
+        )
+        ReasoningTriangleDropdown(
+            reasoningLevel = reasoningLevel,
+            buttonTag = "vika_keys_reasoning_dropdown_btn",
+            compact = false,
+            modifier = Modifier.fillMaxWidth(),
+            onSelectReasoning = onSelectReasoning
         )
 
         HorizontalDivider(color = TabBorder)
@@ -1519,15 +1538,45 @@ internal fun ColumnScope.VikaKeysModelsTabContent(
 }
 
 @Composable
+private fun VikaSelectableChip(
+    label: String,
+    selected: Boolean,
+    accent: Color,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier = modifier
+            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .background(if (selected) accent else TabCard)
+            .border(1.dp, if (selected) accent else TabBorder, RoundedCornerShape(8.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            color = if (selected) Color.Black else TabMuted,
+            fontFamily = FontFamily.Monospace,
+            fontWeight = FontWeight.Bold,
+            fontSize = 10.sp,
+            maxLines = 1,
+            softWrap = false
+        )
+    }
+}
+
+@Composable
 private fun VikaQuickTaskChip(label: String, onClick: () -> Unit) {
     Box(
         modifier = Modifier
-            .heightIn(min = 38.dp)
+            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
             .clip(RoundedCornerShape(10.dp))
             .background(TabCard)
             .border(1.dp, TabCyan.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 7.dp),
+            .padding(horizontal = 8.dp, vertical = 6.dp),
         contentAlignment = Alignment.Center
     ) {
         Text(
@@ -1640,17 +1689,22 @@ private fun VikaChatMessageCard(
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
-            Text(
-                text = "КОПИРОВАТЬ",
-                color = TabGreen,
-                fontFamily = FontFamily.Monospace,
-                fontWeight = FontWeight.Bold,
-                fontSize = 9.sp,
+            Box(
                 modifier = Modifier
+                    .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                     .clip(RoundedCornerShape(6.dp))
                     .clickable(onClick = onCopy)
-                    .padding(horizontal = 6.dp, vertical = 4.dp)
-            )
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = "КОПИРОВАТЬ",
+                    color = TabGreen,
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 9.sp
+                )
+            }
         }
     }
 }

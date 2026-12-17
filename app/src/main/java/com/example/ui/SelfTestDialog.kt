@@ -343,7 +343,7 @@ fun SelfTestDialog(
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = CyberAmber),
                         shape = RoundedCornerShape(8.dp),
-                        modifier = Modifier.fillMaxWidth().height(44.dp).testTag("selftest_cleanup_btn")
+                        modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp).testTag("selftest_cleanup_btn")
                     ) {
                         Text(
                             text = "🧹 ОЧИСТИТЬ ХВОСТЫ (${curReport.orphanTempCount}) И ПРОСРОЧЕННЫЕ TTL (${curReport.expiredTtlCount})",

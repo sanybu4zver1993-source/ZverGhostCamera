@@ -566,7 +566,7 @@ private fun ColumnScope.VaultVideoViewerContent(
                     colors = ButtonDefaults.buttonColors(containerColor = VaultTheme.Cyan.copy(alpha = 0.22f)),
                     shape = RoundedCornerShape(6.dp),
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                    modifier = Modifier.weight(1f).height(40.dp).testTag("voice_apply_btn")
+                    modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp).testTag("voice_apply_btn")
                 ) {
                     Text(
                         if (state.isTransformingVoice) "ОБРАБОТКА..." else "ПРИМЕНИТЬ ГОЛОС",
@@ -587,7 +587,7 @@ private fun ColumnScope.VaultVideoViewerContent(
                         },
                         shape = RoundedCornerShape(6.dp),
                         contentPadding = PaddingValues(horizontal = 8.dp),
-                        modifier = Modifier.height(40.dp)
+                        modifier = Modifier.defaultMinSize(minHeight = 48.dp)
                     ) {
                         Text("ОРИГ", color = VaultTheme.Muted, fontFamily = FontFamily.Monospace, fontSize = 9.sp)
                     }
@@ -651,7 +651,7 @@ private fun ColumnScope.VaultVideoViewerContent(
                         colors = ButtonDefaults.buttonColors(containerColor = VaultTheme.Green),
                         shape = RoundedCornerShape(6.dp),
                         contentPadding = PaddingValues(horizontal = 10.dp),
-                        modifier = Modifier.height(40.dp).testTag("voice_save_copy_btn")
+                        modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("voice_save_copy_btn")
                     ) {
                         Text("В СЕЙФ", color = Color.Black, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 10.sp)
                     }

@@ -54,8 +54,10 @@ import com.example.privacy.OfflinePrivacyEngine
 import com.example.security.ZverPrefs
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.util.Arrays
 import java.util.Locale
@@ -149,9 +151,7 @@ fun PrivacyEditorDialog(
             videoInfo = null
             videoPositionMs = 0L
             isVideoPlaying = false
-            val old = videoFrameBitmap
             videoFrameBitmap = null
-            if (old != null && !old.isRecycled) old.recycle()
         } else {
             isProcessing = true
             val (info, frame0) = withContext(Dispatchers.IO) {
@@ -375,6 +375,34 @@ fun PrivacyEditorDialog(
         }
     }
 
+    DisposableEffect(videoFrameBitmap) {
+        val frame = videoFrameBitmap
+        onDispose {
+            if (frame != null &&
+                frame !== activePhotoBitmap &&
+                frame !== sourceBitmap
+            ) {
+                scope.launch {
+                    withTimeoutOrNull(300L) {
+                        snapshotFlow {
+                            videoFrameBitmap !== frame &&
+                                previewBaseBitmap !== frame &&
+                                previewBitmap !== frame
+                        }.first { it }
+                    }
+                    withFrameNanos { }
+                    if (!frame.isRecycled &&
+                        frame !== videoFrameBitmap &&
+                        frame !== previewBaseBitmap &&
+                        frame !== previewBitmap
+                    ) {
+                        frame.recycle()
+                    }
+                }
+            }
+        }
+    }
+
     DisposableEffect(previewBaseBitmap) {
         val base = previewBaseBitmap
         onDispose {
@@ -566,7 +594,7 @@ fun PrivacyEditorDialog(
                         },
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                         colors = ButtonDefaults.filledTonalButtonColors(containerColor = EdSurface),
-                        modifier = Modifier.height(38.dp).testTag("obscura_pick_media_btn")
+                        modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("obscura_pick_media_btn")
                     ) {
                         Icon(Icons.Default.PhotoLibrary, contentDescription = "Выбрать фото или видео", tint = EdCyan, modifier = Modifier.size(15.dp))
                         Spacer(modifier = Modifier.width(4.dp))
@@ -616,7 +644,7 @@ fun PrivacyEditorDialog(
                                 statusText = "Отмена обработки видео..."
                             },
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                            modifier = Modifier.heightIn(min = 32.dp).testTag("obscura_cancel_video_export_btn")
+                            modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("obscura_cancel_video_export_btn")
                         ) {
                             Text("ОТМЕНИТЬ", color = EdRed, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 9.5.sp)
                         }
@@ -647,19 +675,19 @@ fun PrivacyEditorDialog(
                         modifier = Modifier.weight(1f)
                     )
                     if (rec.maxLongSide < 720 || rec.targetFps < 24) {
-                        Text(
+                        ObscuraChip(
                             text = if (force720pVideo) "АВТО" else "720p",
-                            color = EdGreen,
-                            fontFamily = FontFamily.Monospace,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 9.sp,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(4.dp))
-                                .background(EdBlack)
-                                .border(1.dp, EdGreen.copy(alpha = 0.6f), RoundedCornerShape(4.dp))
-                                .clickable { force720pVideo = !force720pVideo }
-                                .padding(horizontal = 6.dp, vertical = 2.dp)
-                                .testTag("obscura_video_preset_toggle")
+                            selected = force720pVideo,
+                            activeBg = EdGreen,
+                            activeFg = Color.Black,
+                            inactiveBg = EdBlack,
+                            inactiveFg = EdGreen,
+                            activeBorder = EdGreen,
+                            inactiveBorder = EdGreen.copy(alpha = 0.6f),
+                            fontSizeSp = 9f,
+                            horizontalPadding = 8,
+                            modifier = Modifier.testTag("obscura_video_preset_toggle"),
+                            onClick = { force720pVideo = !force720pVideo }
                         )
                     }
                 }
@@ -736,8 +764,8 @@ fun PrivacyEditorDialog(
                     },
                     enabled = currentWorkingSource != null && !isProcessing,
                     colors = ButtonDefaults.buttonColors(containerColor = EdGreen.copy(alpha = 0.22f)),
-                    contentPadding = PaddingValues(horizontal = 9.dp, vertical = 4.dp),
-                    modifier = Modifier.height(34.dp).testTag("obscura_auto_osint_btn")
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("obscura_auto_osint_btn")
                 ) {
                     Icon(Icons.Default.AutoFixHigh, contentDescription = "Авто-утечки", tint = EdGreen, modifier = Modifier.size(14.dp))
                     Spacer(modifier = Modifier.width(4.dp))
@@ -765,8 +793,8 @@ fun PrivacyEditorDialog(
                     },
                     enabled = currentWorkingSource != null && !isProcessing,
                     colors = ButtonDefaults.buttonColors(containerColor = EdSurface),
-                    contentPadding = PaddingValues(horizontal = 9.dp, vertical = 4.dp),
-                    modifier = Modifier.height(34.dp).testTag("obscura_detect_faces")
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("obscura_detect_faces")
                 ) {
                     Icon(Icons.Default.Face, contentDescription = "Лица", tint = EdGreen, modifier = Modifier.size(14.dp))
                     Spacer(modifier = Modifier.width(4.dp))
@@ -800,8 +828,8 @@ fun PrivacyEditorDialog(
                     },
                     enabled = currentWorkingSource != null && !isProcessing,
                     colors = ButtonDefaults.buttonColors(containerColor = EdSurface),
-                    contentPadding = PaddingValues(horizontal = 9.dp, vertical = 4.dp),
-                    modifier = Modifier.height(34.dp).testTag("obscura_detect_text")
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("obscura_detect_text")
                 ) {
                     Icon(Icons.Default.DocumentScanner, contentDescription = "Текст", tint = EdCyan, modifier = Modifier.size(14.dp))
                     Spacer(modifier = Modifier.width(4.dp))
@@ -827,8 +855,8 @@ fun PrivacyEditorDialog(
                     },
                     enabled = currentWorkingSource != null && !isProcessing,
                     colors = ButtonDefaults.buttonColors(containerColor = EdSurface),
-                    contentPadding = PaddingValues(horizontal = 9.dp, vertical = 4.dp),
-                    modifier = Modifier.height(34.dp).testTag("obscura_osint_lint")
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("obscura_osint_lint")
                 ) {
                     Icon(Icons.Default.Security, contentDescription = "Проверка утечек", tint = Color(0xFFFFB74D), modifier = Modifier.size(14.dp))
                     Spacer(modifier = Modifier.width(4.dp))
@@ -845,8 +873,8 @@ fun PrivacyEditorDialog(
                         }
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = if (invertMode) EdCyan else EdSurface),
-                    contentPadding = PaddingValues(horizontal = 9.dp, vertical = 4.dp),
-                    modifier = Modifier.height(34.dp).testTag("obscura_invert_btn")
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("obscura_invert_btn")
                 ) {
                     Text(
                         if (invertMode) "ИНВЕРСИЯ: ВКЛ" else "ИНВЕРСИЯ",
@@ -866,8 +894,8 @@ fun PrivacyEditorDialog(
                         statusText = "Все рамки и эффекты сброшены"
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = EdSurface),
-                    contentPadding = PaddingValues(horizontal = 9.dp, vertical = 4.dp),
-                    modifier = Modifier.height(34.dp).testTag("obscura_reset_btn")
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("obscura_reset_btn")
                 ) {
                     Text("СБРОС (${regions.size})", color = EdRed, fontFamily = FontFamily.Monospace, fontSize = 10.sp)
                 }
@@ -891,7 +919,7 @@ fun PrivacyEditorDialog(
                 ) {
                     IconButton(
                         onClick = { isVideoPlaying = !isVideoPlaying },
-                        modifier = Modifier.size(40.dp).testTag("obscura_video_play_btn")
+                        modifier = Modifier.size(48.dp).testTag("obscura_video_play_btn")
                     ) {
                         Icon(
                             imageVector = if (isVideoPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
@@ -1069,9 +1097,9 @@ fun PrivacyEditorDialog(
                         val bounds = getDisplayBoxBounds()
                         val dragSnapshot = activeDrag
                         for (reg in regions) {
-                            val isMovingThis = dragSnapshot?.regionId == reg.id
+                            val isMovingThis = dragSnapshot != null && dragSnapshot.regionId == reg.id
                             val isSelectedThis = reg.id == selectedRegionId
-                            val rRect = if (isMovingThis && dragSnapshot != null) dragSnapshot.liveRect else reg.rect
+                            val rRect = if (isMovingThis) dragSnapshot.liveRect else reg.rect
                             val rx = bounds.left + rRect.left * bounds.width()
                             val ry = bounds.top + rRect.top * bounds.height()
                             val rw = (rRect.right - rRect.left) * bounds.width()
@@ -1207,7 +1235,7 @@ fun PrivacyEditorDialog(
                                     statusText = "Зона уменьшена"
                                 },
                                 contentPadding = PaddingValues(0.dp),
-                                modifier = Modifier.size(34.dp).testTag("obscura_zone_resize_minus")
+                                modifier = Modifier.size(48.dp).testTag("obscura_zone_resize_minus")
                             ) {
                                 Text("−", fontWeight = FontWeight.Bold, fontSize = 14.sp)
                             }
@@ -1218,7 +1246,7 @@ fun PrivacyEditorDialog(
                                     statusText = "Зона увеличена"
                                 },
                                 contentPadding = PaddingValues(0.dp),
-                                modifier = Modifier.size(34.dp).testTag("obscura_zone_resize_plus")
+                                modifier = Modifier.size(48.dp).testTag("obscura_zone_resize_plus")
                             ) {
                                 Text("+", fontWeight = FontWeight.Bold, fontSize = 14.sp)
                             }
@@ -1229,8 +1257,8 @@ fun PrivacyEditorDialog(
                                     statusText = "Удалена 1 зона (осталось ${regions.size})"
                                 },
                                 colors = ButtonDefaults.buttonColors(containerColor = EdRed),
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
-                                modifier = Modifier.height(34.dp).testTag("obscura_delete_selected_btn")
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("obscura_delete_selected_btn")
                             ) {
                                 Text("🗑 УДАЛИТЬ", color = Color.White, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 10.sp)
                             }
@@ -1243,41 +1271,35 @@ fun PrivacyEditorDialog(
                                 .horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
-                            val isAuto = selectedRegion.style == null
-                            Text(
+                            ObscuraChip(
                                 text = "КАК ВСЕ",
-                                color = if (isAuto) Color.Black else EdMuted,
-                                fontFamily = FontFamily.Monospace,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 9.sp,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(5.dp))
-                                    .background(if (isAuto) EdAmber else EdBlack)
-                                    .border(1.dp, if (isAuto) EdAmber else EdBorder, RoundedCornerShape(5.dp))
-                                    .clickable {
-                                        regions = regions.map { if (it.id == selectedRegion.id) it.copy(style = null) else it }
-                                    }
-                                    .padding(horizontal = 7.dp, vertical = 4.dp)
-                                    .testTag("obscura_zone_style_default")
+                                selected = selectedRegion.style == null,
+                                activeBg = EdAmber,
+                                activeFg = Color.Black,
+                                inactiveBg = EdBlack,
+                                inactiveFg = EdMuted,
+                                fontSizeSp = 9f,
+                                horizontalPadding = 8,
+                                modifier = Modifier.testTag("obscura_zone_style_default"),
+                                onClick = {
+                                    regions = regions.map { if (it.id == selectedRegion.id) it.copy(style = null) else it }
+                                }
                             )
                             OfflinePrivacyEngine.RedactionStyle.entries.forEach { zs ->
-                                val zSel = selectedRegion.style == zs
-                                Text(
+                                ObscuraChip(
                                     text = zs.labelRu,
-                                    color = if (zSel) Color.Black else Color.White,
-                                    fontFamily = FontFamily.Monospace,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 9.sp,
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(5.dp))
-                                        .background(if (zSel) EdCyan else EdBlack)
-                                        .border(1.dp, if (zSel) EdCyan else EdBorder, RoundedCornerShape(5.dp))
-                                        .clickable {
-                                            regions = regions.map { if (it.id == selectedRegion.id) it.copy(style = zs) else it }
-                                            statusText = "Для выбранной зоны: ${zs.labelRu}"
-                                        }
-                                        .padding(horizontal = 7.dp, vertical = 4.dp)
-                                        .testTag("obscura_zone_style_${zs.name.lowercase()}")
+                                    selected = selectedRegion.style == zs,
+                                    activeBg = EdCyan,
+                                    activeFg = Color.Black,
+                                    inactiveBg = EdBlack,
+                                    inactiveFg = Color.White,
+                                    fontSizeSp = 9f,
+                                    horizontalPadding = 8,
+                                    modifier = Modifier.testTag("obscura_zone_style_${zs.name.lowercase()}"),
+                                    onClick = {
+                                        regions = regions.map { if (it.id == selectedRegion.id) it.copy(style = zs) else it }
+                                        statusText = "Для выбранной зоны: ${zs.labelRu}"
+                                    }
                                 )
                             }
                         }
@@ -1297,21 +1319,16 @@ fun PrivacyEditorDialog(
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 ObscuraDeckTab.entries.forEach { tab ->
-                    val isTabSel = activeDeckTab == tab
-                    Text(
+                    ObscuraChip(
                         text = tab.labelRu,
-                        color = if (isTabSel) Color.Black else EdMuted,
-                        fontFamily = FontFamily.Monospace,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 10.sp,
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(if (isTabSel) EdCyan else EdSurface)
-                            .border(1.dp, if (isTabSel) EdCyan else EdBorder, RoundedCornerShape(6.dp))
-                            .clickable { activeDeckTab = tab }
-                            .padding(horizontal = 8.dp, vertical = 6.dp)
-                            .testTag("obscura_deck_${tab.name.lowercase()}")
+                        selected = activeDeckTab == tab,
+                        activeBg = EdCyan,
+                        activeFg = Color.Black,
+                        inactiveFg = EdMuted,
+                        fontSizeSp = 10f,
+                        horizontalPadding = 8,
+                        modifier = Modifier.weight(1f).testTag("obscura_deck_${tab.name.lowercase()}"),
+                        onClick = { activeDeckTab = tab }
                     )
                 }
             }
@@ -1320,7 +1337,7 @@ fun PrivacyEditorDialog(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 175.dp)
+                    .heightIn(max = 190.dp)
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(5.dp)
             ) {
@@ -1331,41 +1348,34 @@ fun PrivacyEditorDialog(
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         OfflinePrivacyEngine.RedactionStyle.entries.forEach { s ->
-                            val isSel = style == s
-                            Text(
+                            ObscuraChip(
                                 text = s.labelRu,
-                                color = if (isSel) Color.Black else EdMuted,
-                                fontFamily = FontFamily.Monospace,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 10.sp,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .background(if (isSel) EdGreen else EdSurface)
-                                    .border(1.dp, if (isSel) EdGreen else EdBorder, RoundedCornerShape(6.dp))
-                                    .clickable {
-                                        style = s
-                                        if (s == OfflinePrivacyEngine.RedactionStyle.MASK && regions.isEmpty()) {
-                                            statusText = "Выбери маску! Для авто-наложения жми АВТО-ЛИЦА или обведи пальцем"
-                                        }
+                                selected = style == s,
+                                activeBg = EdGreen,
+                                activeFg = Color.Black,
+                                inactiveFg = EdMuted,
+                                fontSizeSp = 10f,
+                                horizontalPadding = 10,
+                                modifier = Modifier.testTag("obscura_style_${s.name.lowercase()}"),
+                                onClick = {
+                                    style = s
+                                    if (s == OfflinePrivacyEngine.RedactionStyle.MASK && regions.isEmpty()) {
+                                        statusText = "Выбери маску! Для авто-наложения жми АВТО-ЛИЦА или обведи пальцем"
                                     }
-                                    .padding(horizontal = 10.dp, vertical = 5.dp)
-                                    .testTag("obscura_style_${s.name.lowercase()}")
+                                }
                             )
                         }
 
                         if (activeVideoFile == null) {
-                            Text(
+                            ObscuraChip(
                                 text = if (antiPrnu) "АНТИ-ШУМ: ВКЛ" else "АНТИ-ШУМ: ВЫКЛ",
-                                color = if (antiPrnu) Color.Black else EdMuted,
-                                fontFamily = FontFamily.Monospace,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 10.sp,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .background(if (antiPrnu) EdCyan else EdSurface)
-                                    .border(1.dp, if (antiPrnu) EdCyan else EdBorder, RoundedCornerShape(6.dp))
-                                    .clickable { antiPrnu = !antiPrnu }
-                                    .padding(horizontal = 10.dp, vertical = 5.dp)
+                                selected = antiPrnu,
+                                activeBg = EdCyan,
+                                activeFg = Color.Black,
+                                inactiveFg = EdMuted,
+                                fontSizeSp = 10f,
+                                horizontalPadding = 10,
+                                onClick = { antiPrnu = !antiPrnu }
                             )
                         }
                     }
@@ -1387,28 +1397,25 @@ fun PrivacyEditorDialog(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 OfflinePrivacyEngine.MaskPreset.entries.forEach { mp ->
-                                    val isMpSel = maskPreset == mp
-                                    Text(
+                                    ObscuraChip(
                                         text = mp.labelRu,
-                                        color = if (isMpSel) Color.Black else Color.White,
-                                        fontFamily = FontFamily.Monospace,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 10.sp,
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(6.dp))
-                                            .background(if (isMpSel) EdCyan else EdBlack)
-                                            .border(1.dp, if (isMpSel) EdCyan else EdBorder, RoundedCornerShape(6.dp))
-                                            .clickable {
-                                                if (mp == OfflinePrivacyEngine.MaskPreset.CUSTOM_PNG) {
-                                                    customMaskPickerLauncher.launch(
-                                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                                    )
-                                                } else {
-                                                    maskPreset = mp
-                                                }
+                                        selected = maskPreset == mp,
+                                        activeBg = EdCyan,
+                                        activeFg = Color.Black,
+                                        inactiveBg = EdBlack,
+                                        inactiveFg = Color.White,
+                                        fontSizeSp = 10f,
+                                        horizontalPadding = 9,
+                                        modifier = Modifier.testTag("obscura_mask_${mp.name.lowercase()}"),
+                                        onClick = {
+                                            if (mp == OfflinePrivacyEngine.MaskPreset.CUSTOM_PNG) {
+                                                customMaskPickerLauncher.launch(
+                                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                                )
+                                            } else {
+                                                maskPreset = mp
                                             }
-                                            .padding(horizontal = 9.dp, vertical = 4.dp)
-                                            .testTag("obscura_mask_${mp.name.lowercase()}")
+                                        }
                                     )
                                 }
                             }
@@ -1429,7 +1436,7 @@ fun PrivacyEditorDialog(
                                 FilledTonalButton(
                                     onClick = { maskScale = (maskScale - 0.10f).coerceIn(0.6f, 2.2f) },
                                     contentPadding = PaddingValues(0.dp),
-                                    modifier = Modifier.size(40.dp).testTag("obscura_mask_scale_minus")
+                                    modifier = Modifier.size(48.dp).testTag("obscura_mask_scale_minus")
                                 ) {
                                     Text("−", fontWeight = FontWeight.Bold, fontSize = 16.sp)
                                 }
@@ -1447,7 +1454,7 @@ fun PrivacyEditorDialog(
                                 FilledTonalButton(
                                     onClick = { maskScale = (maskScale + 0.10f).coerceIn(0.6f, 2.2f) },
                                     contentPadding = PaddingValues(0.dp),
-                                    modifier = Modifier.size(40.dp).testTag("obscura_mask_scale_plus")
+                                    modifier = Modifier.size(48.dp).testTag("obscura_mask_scale_plus")
                                 ) {
                                     Text("+", fontWeight = FontWeight.Bold, fontSize = 16.sp)
                                 }
@@ -1503,19 +1510,15 @@ fun PrivacyEditorDialog(
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             ExifStripper.CompressionPreset.entries.forEach { cp ->
-                                val isSel = preset == cp
-                                Text(
+                                ObscuraChip(
                                     text = cp.labelRu,
-                                    color = if (isSel) Color.Black else EdMuted,
-                                    fontFamily = FontFamily.Monospace,
-                                    fontSize = 9.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(6.dp))
-                                        .background(if (isSel) EdGreen else EdSurface)
-                                        .border(1.dp, if (isSel) EdGreen else EdBorder, RoundedCornerShape(6.dp))
-                                        .clickable { preset = cp }
-                                        .padding(horizontal = 8.dp, vertical = 5.dp)
+                                    selected = preset == cp,
+                                    activeBg = EdGreen,
+                                    activeFg = Color.Black,
+                                    inactiveFg = EdMuted,
+                                    fontSizeSp = 9f,
+                                    horizontalPadding = 8,
+                                    onClick = { preset = cp }
                                 )
                             }
                         }
@@ -1536,19 +1539,16 @@ fun PrivacyEditorDialog(
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         OfflinePrivacyEngine.ObscuraQuickPreset.entries.forEach { qp ->
-                            Text(
+                            ObscuraChip(
                                 text = qp.labelRu,
-                                color = Color.White,
-                                fontFamily = FontFamily.Monospace,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 9.5.sp,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .background(EdSurface)
-                                    .border(1.dp, EdBorder, RoundedCornerShape(6.dp))
-                                    .clickable { applyQuickPreset(qp) }
-                                    .padding(horizontal = 8.dp, vertical = 5.dp)
-                                    .testTag("obscura_preset_${qp.name.lowercase()}")
+                                selected = false,
+                                activeBg = EdCyan,
+                                activeFg = Color.Black,
+                                inactiveFg = Color.White,
+                                fontSizeSp = 9.5f,
+                                horizontalPadding = 8,
+                                modifier = Modifier.testTag("obscura_preset_${qp.name.lowercase()}"),
+                                onClick = { applyQuickPreset(qp) }
                             )
                         }
                     }
@@ -1561,23 +1561,19 @@ fun PrivacyEditorDialog(
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         OfflinePrivacyEngine.ColorEffectMode.entries.forEach { cm ->
-                            val isSel = fullFrameConfig.colorEffect == cm
-                            Text(
+                            ObscuraChip(
                                 text = cm.labelRu,
-                                color = if (isSel) Color.Black else Color.White,
-                                fontFamily = FontFamily.Monospace,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 9.5.sp,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .background(if (isSel) EdCyan else EdSurface)
-                                    .border(1.dp, if (isSel) EdCyan else EdBorder, RoundedCornerShape(6.dp))
-                                    .clickable {
-                                        fullFrameConfig = fullFrameConfig.copy(colorEffect = cm)
-                                        statusText = "Цвет всего кадра: ${cm.labelRu}"
-                                    }
-                                    .padding(horizontal = 8.dp, vertical = 5.dp)
-                                    .testTag("obscura_color_${cm.name.lowercase()}")
+                                selected = fullFrameConfig.colorEffect == cm,
+                                activeBg = EdCyan,
+                                activeFg = Color.Black,
+                                inactiveFg = Color.White,
+                                fontSizeSp = 9.5f,
+                                horizontalPadding = 8,
+                                modifier = Modifier.testTag("obscura_color_${cm.name.lowercase()}"),
+                                onClick = {
+                                    fullFrameConfig = fullFrameConfig.copy(colorEffect = cm)
+                                    statusText = "Цвет всего кадра: ${cm.labelRu}"
+                                }
                             )
                         }
                     }
@@ -1842,5 +1838,42 @@ fun PrivacyEditorDialog(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun ObscuraChip(
+    text: String,
+    selected: Boolean,
+    activeBg: Color,
+    activeFg: Color,
+    inactiveBg: Color = EdSurface,
+    inactiveFg: Color = EdMuted,
+    activeBorder: Color = activeBg,
+    inactiveBorder: Color = EdBorder,
+    fontSizeSp: Float = 10f,
+    horizontalPadding: Int = 8,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .defaultMinSize(minHeight = 48.dp)
+            .clip(RoundedCornerShape(6.dp))
+            .background(if (selected) activeBg else inactiveBg)
+            .border(1.dp, if (selected) activeBorder else inactiveBorder, RoundedCornerShape(6.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = horizontalPadding.dp, vertical = 6.dp)
+    ) {
+        Text(
+            text = text,
+            color = if (selected) activeFg else inactiveFg,
+            fontFamily = FontFamily.Monospace,
+            fontWeight = FontWeight.Bold,
+            fontSize = fontSizeSp.sp,
+            maxLines = 1,
+            softWrap = false
+        )
     }
 }

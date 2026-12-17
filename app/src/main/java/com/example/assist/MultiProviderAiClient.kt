@@ -249,7 +249,8 @@ object MultiProviderAiClient {
         extraImages: List<Pair<ByteArray, String>> = emptyList(),
         endpointOrAccountId: String = "",
         transportConfig: ByokManager.ProxyTransportConfig = ByokManager.ProxyTransportConfig(),
-        historyTurns: List<Pair<String, String>> = emptyList()
+        historyTurns: List<Pair<String, String>> = emptyList(),
+        reasoningLevel: ReasoningLevel = ReasoningLevel.AUTO
     ): Result<GeminiByokClient.GenerationResponse> = withContext(Dispatchers.IO) {
         if (provider == AiProvider.GEMINI) {
             return@withContext GeminiByokClient.generateContent(
@@ -261,7 +262,8 @@ object MultiProviderAiClient {
                 imageMimeType = imageMimeType,
                 extraImages = extraImages,
                 transportConfig = transportConfig,
-                historyTurns = historyTurns
+                historyTurns = historyTurns,
+                reasoningLevel = reasoningLevel
             )
         }
 
@@ -296,86 +298,120 @@ object MultiProviderAiClient {
 
             when (provider.protocol) {
                 AiProtocol.ANTHROPIC_MESSAGES -> {
-                    val payload = buildAnthropicRequestJson(
-                        modelId = cleanModel,
-                        systemPrompt = systemPrompt,
-                        userPrompt = userPrompt,
-                        primaryImage = safePrimary,
-                        extraImages = safeExtras,
-                        historyTurns = historyTurns
-                    )
-                    val req = Request.Builder()
-                        .url("$baseUrl/messages")
-                        .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
-                        .header("User-Agent", ANONYMOUS_USER_AGENT)
-                        .addHeader("x-api-key", keyString)
-                        .addHeader("anthropic-version", ANTHROPIC_VERSION)
-                        .build()
-
-                    activeClient.newCall(req).execute().use { resp ->
-                        val latency = System.currentTimeMillis() - startMs
-                        val body = resp.body?.string().orEmpty()
-                        if (!resp.isSuccessful) {
-                            val errMsg = ByokManager.sanitizeForLog(extractGenericApiError(body, resp.code, provider), keyString)
-                            ByokManager.recordHttpLog("POST", "/v1/messages", resp.code, latency, errMsg, keyString)
-                            ByokManager.recordStats(cleanModel, 0, 0, 0, latency, success = false)
-                            return@withContext Result.failure(IllegalStateException(errMsg))
-                        }
-                        val parsed = parseAnthropicResponseJson(body, cleanModel, latency)
-                        ByokManager.recordHttpLog(
-                            "POST",
-                            "/v1/messages",
-                            resp.code,
-                            latency,
-                            "токены=${parsed.totalTokens} (вход=${parsed.promptTokens}, выход=${parsed.outputTokens}), кадр=${if (safePrimary != null) "да" else "нет"}",
-                            keyString
+                    var allowThinking = reasoningLevel in listOf(ReasoningLevel.LOW, ReasoningLevel.MEDIUM, ReasoningLevel.HIGH)
+                    for (attempt in 0..1) {
+                        val payload = buildAnthropicRequestJson(
+                            modelId = cleanModel,
+                            systemPrompt = systemPrompt,
+                            userPrompt = userPrompt,
+                            primaryImage = safePrimary,
+                            extraImages = safeExtras,
+                            historyTurns = historyTurns,
+                            reasoningLevel = reasoningLevel,
+                            allowThinkingConfig = allowThinking
                         )
-                        ByokManager.recordStats(cleanModel, parsed.promptTokens, parsed.outputTokens, parsed.totalTokens, latency, success = true)
-                        Result.success(parsed)
+                        val req = Request.Builder()
+                            .url("$baseUrl/messages")
+                            .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
+                            .header("User-Agent", ANONYMOUS_USER_AGENT)
+                            .addHeader("x-api-key", keyString)
+                            .addHeader("anthropic-version", ANTHROPIC_VERSION)
+                            .build()
+
+                        activeClient.newCall(req).execute().use { resp ->
+                            val latency = System.currentTimeMillis() - startMs
+                            val body = resp.body?.string().orEmpty()
+                            if (!resp.isSuccessful) {
+                                val lowBody = body.lowercase(Locale.ROOT)
+                                if (attempt == 0 && allowThinking && resp.code == 400 &&
+                                    (lowBody.contains("thinking") ||
+                                        lowBody.contains("budget") ||
+                                        lowBody.contains("temperature") ||
+                                        lowBody.contains("unsupported") ||
+                                        lowBody.contains("not support"))
+                                ) {
+                                    allowThinking = false
+                                    return@use
+                                }
+                                val errMsg = ByokManager.sanitizeForLog(extractGenericApiError(body, resp.code, provider), keyString)
+                                ByokManager.recordHttpLog("POST", "/v1/messages", resp.code, latency, errMsg, keyString)
+                                ByokManager.recordStats(cleanModel, 0, 0, 0, latency, success = false)
+                                return@withContext Result.failure(IllegalStateException(errMsg))
+                            }
+                            val parsed = parseAnthropicResponseJson(body, cleanModel, latency)
+                            ByokManager.recordHttpLog(
+                                "POST",
+                                "/v1/messages",
+                                resp.code,
+                                latency,
+                                "токены=${parsed.totalTokens} (вход=${parsed.promptTokens}, выход=${parsed.outputTokens}), кадр=${if (safePrimary != null) "да" else "нет"}",
+                                keyString
+                            )
+                            ByokManager.recordStats(cleanModel, parsed.promptTokens, parsed.outputTokens, parsed.totalTokens, latency, success = true)
+                            return@withContext Result.success(parsed)
+                        }
                     }
+                    Result.failure(IllegalStateException("${provider.shortBadge}: запрос к $cleanModel не завершён"))
                 }
 
                 AiProtocol.OPENAI_COMPATIBLE -> {
-                    val payload = buildOpenAiChatRequestJson(
-                        modelId = cleanModel,
-                        systemPrompt = systemPrompt,
-                        userPrompt = userPrompt,
-                        primaryImage = safePrimary,
-                        extraImages = safeExtras,
-                        historyTurns = historyTurns
-                    )
+                    var allowReasoningEffort = reasoningLevel in listOf(ReasoningLevel.LOW, ReasoningLevel.MEDIUM, ReasoningLevel.HIGH)
                     val chatUrl = "$baseUrl/chat/completions"
                     val logEndpoint = if (provider == AiProvider.CLOUDFLARE) "/cloudflare/ai/v1/chat/completions" else "$baseUrl/chat/completions"
-                    val reqBuilder = Request.Builder()
-                        .url(chatUrl)
-                        .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
-                        .header("User-Agent", ANONYMOUS_USER_AGENT)
-                        .addHeader("Authorization", "Bearer $keyString")
-                    if (provider == AiProvider.OPENROUTER) {
-                        reqBuilder.addHeader("X-Title", "Zver")
-                    }
-
-                    activeClient.newCall(reqBuilder.build()).execute().use { resp ->
-                        val latency = System.currentTimeMillis() - startMs
-                        val body = resp.body?.string().orEmpty()
-                        if (!resp.isSuccessful) {
-                            val errMsg = ByokManager.sanitizeForLog(extractGenericApiError(body, resp.code, provider), keyString)
-                            ByokManager.recordHttpLog("POST", logEndpoint, resp.code, latency, errMsg, keyString)
-                            ByokManager.recordStats(cleanModel, 0, 0, 0, latency, success = false)
-                            return@withContext Result.failure(IllegalStateException(errMsg))
-                        }
-                        val parsed = parseOpenAiChatResponseJson(body, cleanModel, latency)
-                        ByokManager.recordHttpLog(
-                            "POST",
-                            logEndpoint,
-                            resp.code,
-                            latency,
-                            "токены=${parsed.totalTokens} (вход=${parsed.promptTokens}, выход=${parsed.outputTokens}), кадр=${if (safePrimary != null) "да" else "нет"}",
-                            keyString
+                    for (attempt in 0..1) {
+                        val payload = buildOpenAiChatRequestJson(
+                            modelId = cleanModel,
+                            systemPrompt = systemPrompt,
+                            userPrompt = userPrompt,
+                            primaryImage = safePrimary,
+                            extraImages = safeExtras,
+                            historyTurns = historyTurns,
+                            reasoningLevel = reasoningLevel,
+                            allowReasoningEffort = allowReasoningEffort
                         )
-                        ByokManager.recordStats(cleanModel, parsed.promptTokens, parsed.outputTokens, parsed.totalTokens, latency, success = true)
-                        Result.success(parsed)
+                        val reqBuilder = Request.Builder()
+                            .url(chatUrl)
+                            .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
+                            .header("User-Agent", ANONYMOUS_USER_AGENT)
+                            .addHeader("Authorization", "Bearer $keyString")
+                        if (provider == AiProvider.OPENROUTER) {
+                            reqBuilder.addHeader("X-Title", "Zver")
+                        }
+
+                        activeClient.newCall(reqBuilder.build()).execute().use { resp ->
+                            val latency = System.currentTimeMillis() - startMs
+                            val body = resp.body?.string().orEmpty()
+                            if (!resp.isSuccessful) {
+                                val lowBody = body.lowercase(Locale.ROOT)
+                                if (attempt == 0 && allowReasoningEffort && resp.code == 400 &&
+                                    (lowBody.contains("reasoning") ||
+                                        lowBody.contains("effort") ||
+                                        lowBody.contains("unsupported") ||
+                                        lowBody.contains("unknown") ||
+                                        lowBody.contains("extra_forbidden"))
+                                ) {
+                                    allowReasoningEffort = false
+                                    return@use
+                                }
+                                val errMsg = ByokManager.sanitizeForLog(extractGenericApiError(body, resp.code, provider), keyString)
+                                ByokManager.recordHttpLog("POST", logEndpoint, resp.code, latency, errMsg, keyString)
+                                ByokManager.recordStats(cleanModel, 0, 0, 0, latency, success = false)
+                                return@withContext Result.failure(IllegalStateException(errMsg))
+                            }
+                            val parsed = parseOpenAiChatResponseJson(body, cleanModel, latency)
+                            ByokManager.recordHttpLog(
+                                "POST",
+                                logEndpoint,
+                                resp.code,
+                                latency,
+                                "токены=${parsed.totalTokens} (вход=${parsed.promptTokens}, выход=${parsed.outputTokens}), кадр=${if (safePrimary != null) "да" else "нет"}",
+                                keyString
+                            )
+                            ByokManager.recordStats(cleanModel, parsed.promptTokens, parsed.outputTokens, parsed.totalTokens, latency, success = true)
+                            return@withContext Result.success(parsed)
+                        }
                     }
+                    Result.failure(IllegalStateException("${provider.shortBadge}: запрос к $cleanModel не завершён"))
                 }
 
                 AiProtocol.GEMINI_NATIVE -> Result.failure(IllegalStateException("Unexpected native branch"))
@@ -398,7 +434,9 @@ object MultiProviderAiClient {
         userPrompt: String,
         primaryImage: Pair<ByteArray, String>? = null,
         extraImages: List<Pair<ByteArray, String>> = emptyList(),
-        historyTurns: List<Pair<String, String>> = emptyList()
+        historyTurns: List<Pair<String, String>> = emptyList(),
+        reasoningLevel: ReasoningLevel = ReasoningLevel.AUTO,
+        allowThinkingConfig: Boolean = true
     ): JSONObject {
         val messages = JSONArray()
         for ((uTurn, aTurn) in historyTurns.takeLast(4)) {
@@ -446,10 +484,34 @@ object MultiProviderAiClient {
         currentContent.put(JSONObject().put("type", "text").put("text", userPrompt))
         messages.put(JSONObject().put("role", "user").put("content", currentContent))
 
+        val budgetTokens = when (reasoningLevel) {
+            ReasoningLevel.LOW -> 1024
+            ReasoningLevel.MEDIUM -> 4096
+            ReasoningLevel.HIGH -> 8192
+            ReasoningLevel.AUTO, ReasoningLevel.OFF -> 0
+        }
+        val enableThinking = allowThinkingConfig && budgetTokens > 0
+        val maxTokens = when (reasoningLevel) {
+            ReasoningLevel.AUTO, ReasoningLevel.OFF -> 1200
+            ReasoningLevel.LOW -> 4096
+            ReasoningLevel.MEDIUM -> 8192
+            ReasoningLevel.HIGH -> 12288
+        }
+
         return JSONObject().apply {
             put("model", modelId)
-            put("max_tokens", 1200)
-            put("temperature", 0.35)
+            put("max_tokens", maxTokens)
+            if (enableThinking) {
+                put(
+                    "thinking",
+                    JSONObject().apply {
+                        put("type", "enabled")
+                        put("budget_tokens", budgetTokens)
+                    }
+                )
+            } else {
+                put("temperature", 0.35)
+            }
             if (systemPrompt.isNotBlank()) {
                 put("system", systemPrompt)
             }
@@ -463,7 +525,9 @@ object MultiProviderAiClient {
         userPrompt: String,
         primaryImage: Pair<ByteArray, String>? = null,
         extraImages: List<Pair<ByteArray, String>> = emptyList(),
-        historyTurns: List<Pair<String, String>> = emptyList()
+        historyTurns: List<Pair<String, String>> = emptyList(),
+        reasoningLevel: ReasoningLevel = ReasoningLevel.AUTO,
+        allowReasoningEffort: Boolean = true
     ): JSONObject {
         val messages = JSONArray()
         if (systemPrompt.isNotBlank()) {
@@ -509,10 +573,26 @@ object MultiProviderAiClient {
             messages.put(JSONObject().put("role", "user").put("content", contentArr))
         }
 
+        val effort = when (reasoningLevel) {
+            ReasoningLevel.LOW -> "low"
+            ReasoningLevel.MEDIUM -> "medium"
+            ReasoningLevel.HIGH -> "high"
+            ReasoningLevel.AUTO, ReasoningLevel.OFF -> null
+        }
+        val maxTokens = when (reasoningLevel) {
+            ReasoningLevel.AUTO, ReasoningLevel.OFF -> 1200
+            ReasoningLevel.LOW -> 2048
+            ReasoningLevel.MEDIUM -> 4096
+            ReasoningLevel.HIGH -> 8192
+        }
+
         return JSONObject().apply {
             put("model", modelId)
             put("temperature", 0.35)
-            put("max_tokens", 1200)
+            put("max_tokens", maxTokens)
+            if (allowReasoningEffort && effort != null) {
+                put("reasoning_effort", effort)
+            }
             put("messages", messages)
         }
     }

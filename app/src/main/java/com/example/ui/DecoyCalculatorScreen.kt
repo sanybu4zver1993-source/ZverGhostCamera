@@ -32,6 +32,7 @@ import kotlinx.coroutines.withContext
 import java.math.BigDecimal
 import java.math.MathContext
 import java.math.RoundingMode
+import java.util.Arrays
 
 private val CalcBg = Color(0xFF0E1012)
 private val CalcPanel = Color(0xFF171A1E)
@@ -129,11 +130,16 @@ fun DecoyCalculatorScreen(
             isUnlocking = true
             scope.launch {
                 val unlocked = withContext(Dispatchers.Default) {
-                    if (GhostCryptoVault.isConfigured(context)) {
-                        val outcome = GhostCryptoVault.unlockWithPinOutcome(context, candidate.toCharArray())
-                        outcome != GhostCryptoVault.UnlockOutcome.INVALID
-                    } else {
-                        false
+                    val pinChars = candidate.toCharArray()
+                    try {
+                        if (GhostCryptoVault.isConfigured(context)) {
+                            val outcome = GhostCryptoVault.unlockWithPinOutcome(context, pinChars)
+                            outcome != GhostCryptoVault.UnlockOutcome.INVALID
+                        } else {
+                            false
+                        }
+                    } finally {
+                        Arrays.fill(pinChars, '\u0000')
                     }
                 }
                 isUnlocking = false
@@ -429,6 +435,8 @@ fun DecoyCalculatorScreen(
                                             true
                                         } catch (_: Exception) {
                                             false
+                                        } finally {
+                                            Arrays.fill(pinChars, '\u0000')
                                         }
                                     }
                                     isSavingPin = false

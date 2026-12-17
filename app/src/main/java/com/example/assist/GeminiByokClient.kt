@@ -28,6 +28,8 @@ import java.util.concurrent.TimeUnit
  */
 object GeminiByokClient {
     private const val BASE_URL = "https://generativelanguage.googleapis.com/v1beta"
+    @Volatile
+    internal var testBaseUrlOverride: String? = null
     private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
     private const val ANONYMOUS_USER_AGENT = "Zver/1.0"
 
@@ -87,6 +89,31 @@ object GeminiByokClient {
         cachedProxyKey = cacheId
         cachedProxyClient = built
         return built
+    }
+
+    private fun isLoopbackHttpUrl(url: String): Boolean {
+        if (!url.startsWith("http://", ignoreCase = true)) return false
+        val host = try {
+            java.net.URI(url).host?.lowercase(java.util.Locale.ROOT).orEmpty()
+        } catch (_: Exception) {
+            ""
+        }
+        return host == "127.0.0.1" || host == "localhost" || host == "::1" || host == "[::1]"
+    }
+
+    internal fun buildClientForBaseUrl(
+        config: ByokManager.ProxyTransportConfig,
+        activeBaseUrl: String
+    ): OkHttpClient {
+        val base = buildClientForTransport(config)
+        return if (testBaseUrlOverride != null && isLoopbackHttpUrl(activeBaseUrl)) {
+            base.newBuilder()
+                .connectionSpecs(listOf(ConnectionSpec.CLEARTEXT))
+                .proxy(Proxy.NO_PROXY)
+                .build()
+        } else {
+            base
+        }
     }
 
     /**
@@ -163,7 +190,8 @@ object GeminiByokClient {
         apiKeyChars: CharArray,
         transportConfig: ByokManager.ProxyTransportConfig = ByokManager.ProxyTransportConfig()
     ): Result<List<ByokManager.DiscoveredModel>> = withContext(Dispatchers.IO) {
-        val activeClient = buildClientForTransport(transportConfig)
+        val activeBaseUrl = testBaseUrlOverride?.trimEnd('/') ?: BASE_URL
+        val activeClient = buildClientForBaseUrl(transportConfig, activeBaseUrl)
         val keyCopy = apiKeyChars.clone()
         val keyString = String(keyCopy).trim()
         try {
@@ -179,7 +207,7 @@ object GeminiByokClient {
             do {
                 val pageStart = System.currentTimeMillis()
                 val url = buildString {
-                    append("$BASE_URL/models?pageSize=100")
+                    append("$activeBaseUrl/models?pageSize=100")
                     if (!pageToken.isNullOrBlank()) {
                         append("&pageToken=${java.net.URLEncoder.encode(pageToken, "UTF-8")}")
                     }
@@ -338,21 +366,50 @@ object GeminiByokClient {
             low.contains("thinking")
     }
 
+    internal fun isGemini3Or4Series(modelId: String): Boolean {
+        val low = modelId.lowercase()
+        return low.contains("gemini-3") || low.contains("gemini-4") || low.contains("hydrogen")
+    }
+
     internal fun buildGenerationConfig(
         modelId: String,
-        allowThinkingConfig: Boolean = true
+        allowThinkingConfig: Boolean = true,
+        reasoningLevel: ReasoningLevel = ReasoningLevel.AUTO
     ): JSONObject {
+        val maxOut = when (reasoningLevel) {
+            ReasoningLevel.AUTO, ReasoningLevel.OFF -> 1200
+            ReasoningLevel.LOW -> 2048
+            ReasoningLevel.MEDIUM -> 4096
+            ReasoningLevel.HIGH -> 8192
+        }
         return JSONObject().apply {
             put("temperature", 0.35)
-            put("maxOutputTokens", 1200)
+            put("maxOutputTokens", maxOut)
             if (allowThinkingConfig && shouldUseFastThinkingCap(modelId)) {
-                val budget = if (modelId.lowercase().contains("pro")) 128 else 0
-                put(
-                    "thinkingConfig",
-                    JSONObject().apply {
-                        put("thinkingBudget", budget)
+                val isPro = modelId.lowercase().contains("pro")
+                val thinkingObj = JSONObject()
+                if (reasoningLevel == ReasoningLevel.AUTO) {
+                    thinkingObj.put("thinkingBudget", if (isPro) 128 else 0)
+                } else if (isGemini3Or4Series(modelId)) {
+                    val lvl = when (reasoningLevel) {
+                        ReasoningLevel.OFF -> "minimal"
+                        ReasoningLevel.LOW -> "low"
+                        ReasoningLevel.MEDIUM -> "medium"
+                        ReasoningLevel.HIGH -> "high"
+                        ReasoningLevel.AUTO -> "low"
                     }
-                )
+                    thinkingObj.put("thinkingLevel", lvl)
+                } else {
+                    val budget = when (reasoningLevel) {
+                        ReasoningLevel.OFF -> if (isPro) 128 else 0
+                        ReasoningLevel.LOW -> 1024
+                        ReasoningLevel.MEDIUM -> 4096
+                        ReasoningLevel.HIGH -> 8192
+                        ReasoningLevel.AUTO -> if (isPro) 128 else 0
+                    }
+                    thinkingObj.put("thinkingBudget", budget)
+                }
+                put("thinkingConfig", thinkingObj)
             }
         }
     }
@@ -366,9 +423,11 @@ object GeminiByokClient {
         imageMimeType: String = "image/webp",
         extraImages: List<Pair<ByteArray, String>> = emptyList(),
         transportConfig: ByokManager.ProxyTransportConfig = ByokManager.ProxyTransportConfig(),
-        historyTurns: List<Pair<String, String>> = emptyList()
+        historyTurns: List<Pair<String, String>> = emptyList(),
+        reasoningLevel: ReasoningLevel = ReasoningLevel.AUTO
     ): Result<GenerationResponse> = withContext(Dispatchers.IO) {
-        val activeClient = buildClientForTransport(transportConfig)
+        val activeBaseUrl = testBaseUrlOverride?.trimEnd('/') ?: BASE_URL
+        val activeClient = buildClientForBaseUrl(transportConfig, activeBaseUrl)
         val keyCopy = apiKeyChars.clone()
         val keyString = String(keyCopy).trim()
         val startMs = System.currentTimeMillis()
@@ -429,11 +488,18 @@ object GeminiByokClient {
                         )
                     }
                     put("contents", contentsArr)
-                    put("generationConfig", buildGenerationConfig(cleanModel, allowThinkingConfig = useThinkingConfig))
+                    put(
+                        "generationConfig",
+                        buildGenerationConfig(
+                            modelId = cleanModel,
+                            allowThinkingConfig = useThinkingConfig,
+                            reasoningLevel = reasoningLevel
+                        )
+                    )
                 }
 
                 val req = Request.Builder()
-                    .url("$BASE_URL/models/$cleanModel:generateContent")
+                    .url("$activeBaseUrl/models/$cleanModel:generateContent")
                     .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
                     .header("User-Agent", ANONYMOUS_USER_AGENT)
                     .addHeader("x-goog-api-key", keyString)
@@ -445,7 +511,11 @@ object GeminiByokClient {
                     if (!resp.isSuccessful) {
                         val lowBody = bodyStr.lowercase()
                         if (attempt == 0 && useThinkingConfig && resp.code == 400 &&
-                            (lowBody.contains("thinking") || lowBody.contains("budget") || lowBody.contains("unknown name"))
+                            (lowBody.contains("thinking") ||
+                                lowBody.contains("budget") ||
+                                lowBody.contains("level") ||
+                                lowBody.contains("unknown name") ||
+                                lowBody.contains("not supported"))
                         ) {
                             useThinkingConfig = false
                             return@use

@@ -565,3 +565,30 @@
 - **Release R8 сборка (`./gradlew :app:minifyReleaseWithR8 --no-daemon`):** `BUILD VERIFIED` (`BUILD SUCCESSFUL`).
 - **Аудит DEX Release (`dexdump -d` по `classes.dex`):** `DEX_FILES=1 TOTAL_METHODS=51241 MAX_REGS=241 HIGH_REG_METHODS_GE_256=0`.
 - **На физическом устройстве Redmi 13C (`23108RN04Y`, Android 15 / HyperOS 2.0):** реальные запросы с живыми API-ключами Gemini/Claude/Groq/OpenRouter/NVIDIA/Cloudflare, прогон через Tor/Orbot и работа с локальной моделью в Termux — `UNVERIFIED` до проверки на устройстве.
+
+---
+
+## 2026-12-17 — Часть 4 (Part S: Глубина рассуждения ИИ, паритет GCF3, Lifecycle/OOM/PIN, 48.dp доступность)
+
+### 1. Реализованные изменения
+- **Сквозная глубина рассуждения (`AiProviderSpec.kt`, `ByokManager.kt`, `GeminiByokClient.kt`, `MultiProviderAiClient.kt`, `GhostCameraScreen.kt`):**
+  - Добавлен `enum class ReasoningLevel` (`AUTO`, `OFF`, `LOW`, `MEDIUM`, `HIGH`) с детерминированным `fromId(...)` и персистентностью в `ByokManager` (`KEY_REASONING_LEVEL`, `reasoningLevelFlow`, `getReasoningLevel`, `selectReasoningLevel`, синхронизация в `syncFromPrefs`).
+  - В `GeminiByokClient.buildGenerationConfig` реализовано масштабирование `maxOutputTokens` (`1200`/`2048`/`4096`/`8192`), `thinkingLevel` (`minimal`/`low`/`medium`/`high`) для Gemini 3/4/hydrogen и `thinkingBudget` (`0/128/1024/4096/8192`) для серии 2.5, а также расширенный 2-попыточный авто-ретрай при HTTP 400 (снимает `thinkingConfig` при отказе модели). Добавлен строго ограниченный `testBaseUrlOverride` + loopback `ConnectionSpec.CLEARTEXT` для локальных JVM-тестов без ослабления TLS в продакшене.
+  - В `MultiProviderAiClient` добавлены `reasoningLevel` в `generateContent`, `buildAnthropicRequestJson` (`thinking.enabled`, масштаб `max_tokens` `4096/8192/12288`, обязательное исключение `temperature`, HTTP 400 ретрай) и `buildOpenAiChatRequestJson` (`reasoning_effort` + масштаб `max_tokens`, HTTP 400 ретрай); уровень проброшен и в `launchSentinelCapture` в `GhostCameraScreen`.
+- **UI рассуждения и единые `>= 48.dp` тач-таргеты (`VikaProviderControls.kt`, `VikaAiSheet.kt`, `VikaAiTabs.kt`, `GhostSettingsDialog.kt`, `PcbLabDialog.kt`, `PrivacyEditorDialog.kt`, `GhostVaultViewerPanel.kt`, `GhostVaultListTabs.kt`, `SelfTestDialog.kt`, `CameraHudComponents.kt`):**
+  - Добавлен `ReasoningTriangleDropdown` (`48.dp`, `vika_reasoning_option_*`) и 2×2 панель выбора (`Провайдер/Модель` + `Роль/Думка`) в `VikaCompactAiSelectorStrip`, секция `3Б. ГЛУБИНА РАССУЖДЕНИЯ ИИ` в `VikaAiTabs` и вынесенный блок `SettingsReasoningSection` в `GhostSettingsDialog` (`AI_VIKA`).
+  - В `VikaTasksTabContent` (`VikaAiTabs.kt`) все прокручиваемые верхние элементы (офлайн-баннер, выбор фото/видео-режима, предпросмотр кадра, чипы быстрых задач, баннер ошибок) объединены с лентой чата в общий `LazyColumn` с автоскроллом к новому ответу — теперь при `48.dp` чипах ответы Вики целиком помещаются и читаются на `360dp` экранах.
+  - Выделены `VikaSelectableChip`, `SettingsChip` и `ObscuraChip`, доведены до `>= 48.dp` все чипы, кнопки, иконки-действия и переключатели HUD (`SentinelControlCard`, `CyberVisorControlCard`, диалоги Сейфа/PCB/SelfTest/Obscura) без выхода за порог `<256` регистров ART/R8.
+- **Паритет GCF3, Lifecycle, Video Scrubbing OOM и PIN Hygiene (`GhostCameraScreen.kt`, `PcbLabDialog.kt`, `PrivacyEditorDialog.kt`, `DecoyCalculatorScreen.kt`):**
+  - Переведены ветки сохранения снимка Визора (`onSaveVisorSnapshot` -> `GhostCryptoVault.writeDecryptedBytesToGcfCopy` + фоновая дозапись в `MonoVaultEngine`) и PCB Lab (`"В СЕЙФ (КОПИЯ)"` -> `GhostCryptoVault.encryptBytesToVault`) на единый `GCF3` крипто-конверт Сейфа.
+  - В `GhostCameraScreen` очистка при `ON_STOP` / `onDispose` переведена на `SupervisorJob() + Dispatchers.IO` с атомарным флагом `isScreenDisposed: AtomicBoolean` перед записью в UI-состояние.
+  - В `PrivacyEditorDialog` добавлено отложенное освобождение отработанных кадров скраббинга видео через `DisposableEffect(videoFrameBitmap)` + `snapshotFlow` + `withFrameNanos {}` до полного снятия алиасов `Canvas`, устраняя OOM и краш перерисовок `Bitmap`.
+  - В `DecoyCalculatorScreen` массивы `pinChars` (`CharArray`) обёрнуты в `try { ... } finally { Arrays.fill(pinChars, '\u0000') }` как при разблокировке, так и при первичной установке ПИН.
+
+### 2. Верификация Части 4
+- **Локальные тесты (`./gradlew :app:testDebugUnitTest --no-daemon`):** `TEST VERIFIED` — **`UNIT_TESTS_TOTAL=190 SKIPPED=0 FAILURES=0 ERRORS=0`** по **36** тестовым классам, включая `PartSTest` (**6/6 PASS**: персистентность и билдеры `ReasoningLevel`, живой loopback HTTP 400 авто-фолбэк для Gemini и OpenAI, крипто-паритет GCF3 для Визора и PCB, выпадающие списки `ReasoningLevel` в `VikaAiSheet` и `GhostSettingsDialog`, а также проверка `>= 48.dp` тач-таргетов в `SentinelControlCard` / `CyberVisorControlCard` / диалогах).
+- **Release R8 сборка (`./gradlew :app:minifyReleaseWithR8 --no-daemon`):** `BUILD VERIFIED` (`BUILD SUCCESSFUL`).
+- **Аудит DEX Release (`dexdump -d` по `classes.dex`):** `DEX_FILES=1 MAX_REGS=241 HIGH_REG_METHODS_GE_256=0`.
+- **Debug сборка (`compile_applet`):** `BUILD VERIFIED`.
+- **На физическом устройстве Redmi 13C (`23108RN04Y`, Android 15 / HyperOS 2.0):** живые ответы моделей рассуждения (`gemini-3`/`claude`/`o3`), отсутствие троттлинга/OOM при скраббинге длинного видео в Обскуре и живые снимки Визора/PCB — `UNVERIFIED` до проверки на устройстве.
+

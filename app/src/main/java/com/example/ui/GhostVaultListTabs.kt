@@ -564,7 +564,7 @@ internal fun ColumnScope.VaultDiskTabContent(
             onClick = { state.zvbPasswordPromptMode = "EXPORT" },
             shape = RoundedCornerShape(6.dp),
             contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp),
-            modifier = Modifier.weight(1f).height(42.dp).testTag("vault_zvb_export_btn")
+            modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp).testTag("vault_zvb_export_btn")
         ) {
             Text(
                 "🔐 ЭКСПОРТ .ZVB",
@@ -582,7 +582,7 @@ internal fun ColumnScope.VaultDiskTabContent(
             onClick = { state.zvbPasswordPromptMode = "IMPORT" },
             shape = RoundedCornerShape(6.dp),
             contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp),
-            modifier = Modifier.weight(1f).height(42.dp).testTag("vault_zvb_import_btn")
+            modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp).testTag("vault_zvb_import_btn")
         ) {
             Text(
                 "📥 ИМПОРТ .ZVB",
@@ -599,7 +599,7 @@ internal fun ColumnScope.VaultDiskTabContent(
             onClick = { state.showSplitKeyDialog = true },
             shape = RoundedCornerShape(6.dp),
             contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp),
-            modifier = Modifier.weight(0.85f).height(42.dp).testTag("vault_open_split_key")
+            modifier = Modifier.weight(0.85f).defaultMinSize(minHeight = 48.dp).testTag("vault_open_split_key")
         ) {
             Text(
                 "🔑 СПЛИТ",
@@ -783,7 +783,7 @@ private fun VaultDiskDiagnosticsRow(
             enabled = !state.isRunningVaultDiag,
             shape = RoundedCornerShape(6.dp),
             contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp),
-            modifier = Modifier.weight(1f).height(42.dp).testTag("vault_diagnose_all_btn")
+            modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp).testTag("vault_diagnose_all_btn")
         ) {
             Text(
                 if (state.isRunningVaultDiag) "СКАН..." else "🩺 КЛЮЧИ (${state.vaultFiles.size})",
@@ -813,7 +813,7 @@ private fun VaultDiskDiagnosticsRow(
             },
             shape = RoundedCornerShape(6.dp),
             contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp),
-            modifier = Modifier.weight(1f).height(42.dp).testTag("vault_backup_readonly_btn")
+            modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp).testTag("vault_backup_readonly_btn")
         ) {
             Text(
                 "📦 ЛОК.КОПИЯ",
@@ -855,7 +855,7 @@ private fun VaultDiskDiagnosticsRow(
             },
             shape = RoundedCornerShape(6.dp),
             contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp),
-            modifier = Modifier.weight(1f).height(42.dp).testTag("vault_export_chain_manifest_btn")
+            modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp).testTag("vault_export_chain_manifest_btn")
         ) {
             Text(
                 "⛓️ ПОДПИСИ",

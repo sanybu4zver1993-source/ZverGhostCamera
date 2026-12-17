@@ -173,6 +173,27 @@ enum class VikaRolePreset(
     }
 }
 
+enum class ReasoningLevel(
+    val id: String,
+    val titleRu: String,
+    val shortRu: String,
+    val subtitleRu: String
+) {
+    AUTO("auto", "Авто (быстро)", "Авто", "Умный баланс скорости и точности"),
+    OFF("off", "Выкл / минимум", "Выкл", "Максимальная скорость и экономия токенов"),
+    LOW("low", "Лёгкое", "Лёгк", "Краткая проверка фактов"),
+    MEDIUM("medium", "Среднее", "Сред", "Глубокий разбор деталей и текста"),
+    HIGH("high", "Максимум", "Макс", "Полная цепь рассуждений (дольше ответ)");
+
+    companion object {
+        fun fromId(raw: String?): ReasoningLevel {
+            if (raw.isNullOrBlank()) return AUTO
+            val clean = raw.trim().lowercase(Locale.ROOT)
+            return values().firstOrNull { it.id == clean || it.name.lowercase(Locale.ROOT) == clean } ?: AUTO
+        }
+    }
+}
+
 object AiProviderCatalog {
     fun curatedModelsFor(provider: AiProvider): List<ByokManager.DiscoveredModel> = when (provider) {
         AiProvider.GEMINI -> listOf(

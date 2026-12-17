@@ -310,11 +310,12 @@ internal fun CameraTopHudAndDrawer(
             Row(
                 modifier = Modifier
                     .padding(top = 4.dp)
+                    .defaultMinSize(minHeight = 48.dp)
                     .clip(RoundedCornerShape(10.dp))
                     .background(NeonYellow.copy(alpha = 0.16f))
                     .border(1.dp, NeonYellow.copy(alpha = 0.65f), RoundedCornerShape(10.dp))
                     .clickable(onClick = onUnlockPinRequested)
-                    .padding(horizontal = 10.dp, vertical = 5.dp)
+                    .padding(horizontal = 10.dp, vertical = 6.dp)
                     .testTag("hud_pin_session_locked_pill"),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -997,9 +998,10 @@ private fun CameraToolsDrawer(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .defaultMinSize(minHeight = 48.dp)
                     .clip(RoundedCornerShape(8.dp))
                     .clickable(onClick = onCloseDrawer)
-                    .padding(vertical = 4.dp),
+                    .padding(vertical = 6.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
@@ -1058,7 +1060,7 @@ private fun ColumnScope.RecordingAndStatusBanner(
                 .border(1.5.dp, bannerBorder, RoundedCornerShape(16.dp))
                 .let { mod ->
                     if (!isRecordingVideo && !isTimeLapseRecording && !isCapturing && lastStatusMessage != null) {
-                        mod.clickable(onClick = onDismissStatus)
+                        mod.defaultMinSize(minHeight = 48.dp).clickable(onClick = onDismissStatus)
                     } else {
                         mod
                     }
@@ -1489,7 +1491,7 @@ internal fun CameraBottomControlDeck(
                                     Box(
                                         modifier = Modifier
                                             .weight(1f)
-                                            .height(34.dp)
+                                            .defaultMinSize(minHeight = 48.dp)
                                             .clip(RoundedCornerShape(8.dp))
                                             .background(if (isSel) NeonYellow else CyberBlack.copy(alpha = 0.7f))
                                             .border(1.dp, if (isSel) NeonYellow else CyberBorder, RoundedCornerShape(8.dp))
@@ -1538,7 +1540,7 @@ internal fun CameraBottomControlDeck(
                             Box(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .height(34.dp)
+                                    .defaultMinSize(minHeight = 48.dp)
                                     .clip(RoundedCornerShape(8.dp))
                                     .background(if (sel) CyberGreen.copy(alpha = 0.28f) else CyberBlack.copy(alpha = 0.7f))
                                     .border(1.dp, if (sel) CyberGreen else CyberBorder, RoundedCornerShape(8.dp))
@@ -1571,7 +1573,7 @@ internal fun CameraBottomControlDeck(
                         Box(
                             modifier = Modifier
                                 .weight(1f)
-                                .height(36.dp)
+                                .defaultMinSize(minHeight = 48.dp)
                                 .clip(RoundedCornerShape(8.dp))
                                 .background(if (isProPanelExpanded) NeonCyan.copy(alpha = 0.25f) else CyberBlack)
                                 .border(1.dp, if (isProPanelExpanded) NeonCyan else CyberBorder, RoundedCornerShape(8.dp))
@@ -1593,7 +1595,7 @@ internal fun CameraBottomControlDeck(
                         Box(
                             modifier = Modifier
                                 .weight(1f)
-                                .height(36.dp)
+                                .defaultMinSize(minHeight = 48.dp)
                                 .clip(RoundedCornerShape(8.dp))
                                 .background(CyberBlack)
                                 .border(1.dp, if (exposureIndex != 0) NeonYellow else CyberBorder, RoundedCornerShape(8.dp))
@@ -1613,7 +1615,7 @@ internal fun CameraBottomControlDeck(
                         Box(
                             modifier = Modifier
                                 .weight(1f)
-                                .height(36.dp)
+                                .defaultMinSize(minHeight = 48.dp)
                                 .clip(RoundedCornerShape(8.dp))
                                 .background(if (multiFrameMode != null) NeonCyan.copy(alpha = 0.22f) else CyberBlack)
                                 .border(1.dp, if (multiFrameMode != null) NeonCyan else CyberBorder, RoundedCornerShape(8.dp))
@@ -1789,7 +1791,7 @@ private fun AudioWatcherMeterStrip(
                 val sel = audioThresholdDbfs == thr
                 Box(
                     modifier = Modifier
-                        .defaultMinSize(minWidth = 38.dp, minHeight = 32.dp)
+                        .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                         .clip(RoundedCornerShape(6.dp))
                         .background(if (sel) NeonYellow else CyberSurface)
                         .clickable { onSelectAudioThreshold(thr) }
@@ -1929,7 +1931,7 @@ internal fun SentinelControlCard(
             ) {
                 Box(
                     modifier = Modifier
-                        .defaultMinSize(minWidth = 44.dp, minHeight = 36.dp)
+                        .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                         .clip(RoundedCornerShape(8.dp))
                         .background(CyberSurface)
                         .border(1.dp, NeonCyan.copy(alpha = 0.45f), RoundedCornerShape(8.dp))
@@ -1951,7 +1953,7 @@ internal fun SentinelControlCard(
                     colors = ButtonDefaults.buttonColors(containerColor = if (armed) CyberRed else CyberGreenDark),
                     shape = RoundedCornerShape(10.dp),
                     contentPadding = PaddingValues(horizontal = 12.dp),
-                    modifier = Modifier.height(40.dp).testTag("sentinel_arm_button")
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("sentinel_arm_button")
                 ) {
                     Text(
                         text = if (armed) "СТОП" else "НА ПОСТ",
@@ -2038,28 +2040,38 @@ internal fun SentinelControlCard(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         if (events.size > 3) {
-                            Text(
-                                text = if (showAllEvents) "Свернуть лог" else "Весь лог (${events.size})",
-                                color = NeonCyan,
-                                fontFamily = FontFamily.Monospace,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 9.sp,
+                            Box(
+                                contentAlignment = Alignment.Center,
                                 modifier = Modifier
+                                    .defaultMinSize(minHeight = 48.dp)
                                     .clickable { showAllEvents = !showAllEvents }
-                                    .padding(vertical = 2.dp)
+                                    .padding(horizontal = 4.dp, vertical = 4.dp)
                                     .testTag("sentinel_expand_log_btn")
+                            ) {
+                                Text(
+                                    text = if (showAllEvents) "Свернуть лог" else "Весь лог (${events.size})",
+                                    color = NeonCyan,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 9.sp
+                                )
+                            }
+                        }
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .defaultMinSize(minHeight = 48.dp)
+                                .clickable(onClick = onClearEvents)
+                                .padding(horizontal = 4.dp, vertical = 4.dp)
+                                .testTag("sentinel_clear_log_btn")
+                        ) {
+                            Text(
+                                text = "Очистить лог",
+                                color = CyberMuted,
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 9.sp
                             )
                         }
-                        Text(
-                            text = "Очистить лог",
-                            color = CyberMuted,
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 9.sp,
-                            modifier = Modifier
-                                .clickable(onClick = onClearEvents)
-                                .padding(vertical = 2.dp)
-                                .testTag("sentinel_clear_log_btn")
-                        )
                     }
                 }
             }
@@ -2075,19 +2087,24 @@ internal fun SentinelChip(
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
-    Text(
-        text = label,
-        color = if (active) Color.Black else CyberMuted,
-        fontFamily = FontFamily.Monospace,
-        fontWeight = FontWeight.Bold,
-        fontSize = 9.sp,
+    Box(
+        contentAlignment = Alignment.Center,
         modifier = modifier
+            .defaultMinSize(minHeight = 48.dp)
             .clip(RoundedCornerShape(8.dp))
             .background(if (active) accent else CyberSurface)
             .border(1.dp, if (active) accent else CyberBorder, RoundedCornerShape(8.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 9.dp, vertical = 6.dp)
-    )
+            .padding(horizontal = 10.dp, vertical = 6.dp)
+    ) {
+        Text(
+            text = label,
+            color = if (active) Color.Black else CyberMuted,
+            fontFamily = FontFamily.Monospace,
+            fontWeight = FontWeight.Bold,
+            fontSize = 9.sp
+        )
+    }
 }
 
 @Composable
@@ -2198,23 +2215,28 @@ internal fun CyberVisorControlCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 if (activeMode != VisorMode.NORMAL && hasVisorFrame) {
-                    Text(
-                        text = "В сейф",
-                        color = Color.Black,
-                        fontFamily = FontFamily.Monospace,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 9.sp,
+                    Box(
+                        contentAlignment = Alignment.Center,
                         modifier = Modifier
+                            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                             .clip(RoundedCornerShape(7.dp))
                             .background(CyberGreen)
                             .clickable(onClick = onSaveVisorSnapshot)
-                            .padding(horizontal = 8.dp, vertical = 5.dp)
+                            .padding(horizontal = 10.dp, vertical = 6.dp)
                             .testTag("visor_snapshot_button")
-                    )
+                    ) {
+                        Text(
+                            text = "В сейф",
+                            color = Color.Black,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 9.sp
+                        )
+                    }
                 }
                 Box(
                     modifier = Modifier
-                        .defaultMinSize(minWidth = 44.dp, minHeight = 30.dp)
+                        .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                         .clip(RoundedCornerShape(7.dp))
                         .background(CyberSurface)
                         .border(1.dp, NeonCyan.copy(alpha = 0.45f), RoundedCornerShape(7.dp))
@@ -2241,20 +2263,25 @@ internal fun CyberVisorControlCard(
             ) {
                 VisorMode.values().forEach { m ->
                     val sel = m == activeMode
-                    Text(
-                        text = m.title,
-                        color = if (sel) Color.Black else CyberMuted,
-                        fontFamily = FontFamily.Monospace,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 9.sp,
+                    Box(
+                        contentAlignment = Alignment.Center,
                         modifier = Modifier
+                            .defaultMinSize(minHeight = 48.dp)
                             .clip(RoundedCornerShape(8.dp))
                             .background(if (sel) NeonCyan else CyberSurface)
                             .border(1.dp, if (sel) NeonCyan else CyberBorder, RoundedCornerShape(8.dp))
                             .clickable { onSelectVisorMode(m) }
-                            .padding(horizontal = 9.dp, vertical = 6.dp)
+                            .padding(horizontal = 10.dp, vertical = 6.dp)
                             .testTag("visor_mode_${m.name.lowercase()}")
-                    )
+                    ) {
+                        Text(
+                            text = m.title,
+                            color = if (sel) Color.Black else CyberMuted,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 9.sp
+                        )
+                    }
                 }
             }
 
@@ -2293,19 +2320,24 @@ internal fun CyberVisorControlCard(
                             )
                         }
                         telemetry.estimatedBpm?.let { bpm ->
-                            Text(
-                                text = "📋 ФИКС ЧСС",
-                                color = Color.Black,
-                                fontFamily = FontFamily.Monospace,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 9.sp,
+                            Box(
+                                contentAlignment = Alignment.Center,
                                 modifier = Modifier
+                                    .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                                     .clip(RoundedCornerShape(8.dp))
                                     .background(CyberGreen)
                                     .clickable { onSavePulseMetrics(bpm, telemetry.estimatedHrvMs) }
-                                    .padding(horizontal = 8.dp, vertical = 6.dp)
+                                    .padding(horizontal = 10.dp, vertical = 6.dp)
                                     .testTag("visor_save_bpm_button")
-                            )
+                            ) {
+                                Text(
+                                    text = "📋 ФИКС ЧСС",
+                                    color = Color.Black,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 9.sp
+                                )
+                            }
                         }
                     }
                     Text(
