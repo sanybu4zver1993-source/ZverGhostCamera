@@ -592,3 +592,30 @@
 - **Debug сборка (`compile_applet`):** `BUILD VERIFIED`.
 - **На физическом устройстве Redmi 13C (`23108RN04Y`, Android 15 / HyperOS 2.0):** живые ответы моделей рассуждения (`gemini-3`/`claude`/`o3`), отсутствие троттлинга/OOM при скраббинге длинного видео в Обскуре и живые снимки Визора/PCB — `UNVERIFIED` до проверки на устройстве.
 
+---
+
+## 2026-12-19 — Часть 2 (Part T: Стабилизация CameraX и Память Helio G85 4 ГБ RAM)
+
+### 1. Реализованные изменения
+- **`RecordingSessionCoordinator.kt` (новый файл):**
+  - Введён потокобезопасный конечный автомат видеосессий (`IDLE → STARTING → RECORDING → STOPPING → MEDIA_FINALIZED → VAULT_SAVING → COMPLETED / FAILED`) с монотонным `sessionId` для источников `CAMERA_HAL`, `VISOR_RECORDER`, `TIMELAPSE`.
+  - Отделён `MEDIA_FINALIZED` (CameraX/MediaCodec отпустил файл — перепривязка камеры разрешена немедленно) от `VAULT_SAVING` (санитация MP4 + шифрование AES-256-GCM на управляемом `cleanupScope = SupervisorJob() + Dispatchers.IO`).
+  - Добавлены идемпотентный `markStopping`, защита от устаревших `Finalize` коллбэков, event-driven `awaitMediaReleased(timeoutMs = 2_500L)` (страховка от зависания вендорного HAL без `delay(10_000L)` и 30-шагового busy-wait цикла) и отслеживание поколения `panicGeneration` для мгновенной отмены и шреда временных файлов при паник-шредере.
+- **`GhostCameraScreen.kt`:**
+  - Полностью удалены `isFinalizingVideo`, `delay(10_000L)` и цикл ожидания `waitSteps < 30`; координатор подключён во все ветки (StorageWatchdog, `ON_STOP`, CameraX HAL, Visor GPU/CPU, TimeLapse, перепривязка камеры, паник-шредер) + добавлен `abortCheck` в `persistCapturedVideoToVault` и сигнализация `GhostCryptoVault.setCameraActiveForRamBudget(active = true/false)`.
+  - При аудите `dexdump -d` пойман выход `GhostCameraScreen` на `258` регистров (`Lmm5; -> a`); 7 ссылок видеосессии (`coordinator`, 3 `sessionId`, 3 `pending*Snapshot`) свёрнуты в единый `private class CameraRecordingRefs(saveScope)` по аналогии с `CameraTelemetryState`, что вернуло `MAX_REGS=241` (`HIGH_REG_METHODS_GE_256=0`).
+- **`GhostCryptoVault.kt`:**
+  - Снижен hard-лимит RAM-Vault с `96 МБ` до `64 МБ` (`RAM_VAULT_HARD_LIMIT_BYTES`) и добавлен soft-лимит `36 МБ` (`RAM_VAULT_SOFT_LIMIT_BYTES`) при активной камере (`setCameraActiveForRamBudget`) с немедленной выгрузкой старейших снимков и `Arrays.fill(bytes, 0)`.
+- **`AnalysisScheduler.kt`:**
+  - Частота `WIREFRAME_POSE` ограничена диапазоном `2–5 Гц` (`thermalIntervalMs.coerceIn(200L, 500L)`, сброс таймера в `bumpGeneration()`), при этом `BIO_RPPG` сохранён на высокой частоте для FFT-телеметрии.
+- **`PartTPart2CameraAndRamTest.kt` (новый файл):**
+  - Добавлено 9 тестов: полный цикл `IDLE → COMPLETED`, идемпотентный двойной стоп, игнор устаревшего `Finalize`, быстрый `awaitMediaReleased` без 10с задержки, таймаут-страховка HAL, паник-шредер во время `VAULT_SAVING` и до начала сохранения, `WIREFRAME_POSE` `2–5 Гц` + `BIO_RPPG`, и лимиты RAM-Vault `36/64 МБ` с проверкой зануления вытесненных буферов.
+
+### 2. Верификация Части 2
+- **Локальные тесты (`./gradlew :app:testDebugUnitTest`):** `TEST VERIFIED` — **`CLASSES=37 TOTAL=199 FAILURES=0 ERRORS=0 SKIPPED=0`**, включая `PartTPart2CameraAndRamTest` (**9/9 PASS**) и `PartBAndColdStartTest`.
+- **Release R8 сборка (`./gradlew :app:minifyReleaseWithR8`):** `BUILD VERIFIED` (`BUILD SUCCESSFUL`).
+- **Аудит DEX Release (`dexdump -d` по `classes.dex`):** `TOTAL_METHODS=51358 MAX_REGS=241 HIGH_REG_METHODS_GE_256=0` (устранён временный пик `258` регистров в `GhostCameraScreen`).
+- **Debug сборка (`compile_applet`):** `BUILD VERIFIED` (API 35).
+- **На физическом устройстве Redmi 13C (`23108RN04Y`, Android 15 / HyperOS 2.0):** стресс-прогон 20 циклов старт/стоп, 60-секундное видео, замеры `dumpsys meminfo` и `ffprobe` — `UNVERIFIED` до проверки на устройстве.
+
+

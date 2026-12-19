@@ -35,11 +35,13 @@ class AnalysisScheduler {
     private var busy: Boolean = false
 
     private var lastSlowTickMs: Long = 0L
+    private var lastPoseTickMs: Long = 0L
     private var roundRobinCursor: Int = 0
 
     fun bumpGeneration(): Long {
         val next = currentGeneration + 1L
         currentGeneration = next
+        lastPoseTickMs = 0L
         return next
     }
 
@@ -86,9 +88,20 @@ class AnalysisScheduler {
         val runCpuPeak = slowDue && needPeaking && (!useGpuShader) && (!throttledSpread || (slot % 2 == 1))
         val runSent = slowDue && needSentinel
 
-        val priorityHighRateVisor = (visorMode == VisorMode.BIO_RPPG || visorMode == VisorMode.WIREFRAME_POSE)
-        val runTelemetry = (visorMode != VisorMode.NORMAL && !stealthBlackoutActive && useGpuShader) &&
-            (priorityHighRateVisor || slowDue)
+        val runTelemetry = if (visorMode == VisorMode.NORMAL || stealthBlackoutActive || !useGpuShader) {
+            false
+        } else {
+            when (visorMode) {
+                VisorMode.BIO_RPPG -> true
+                VisorMode.WIREFRAME_POSE -> {
+                    val poseIntervalMs = thermalIntervalMs.coerceIn(200L, 500L) // 2–5 Hz cap on Helio G85
+                    val poseDue = (nowMs - lastPoseTickMs) >= poseIntervalMs
+                    if (poseDue) lastPoseTickMs = nowMs
+                    poseDue
+                }
+                else -> slowDue
+            }
+        }
         val runDehaze = slowDue && useGpuShader && (visorMode == VisorMode.DEHAZE_LIVE) && !stealthBlackoutActive
 
         return FrameDispatchPlan(

@@ -49,7 +49,11 @@ object GhostCryptoVault {
     private const val GCM_IV_LEN = 12
     private const val GCM_TAG_LEN = 128
     private const val SALT_LEN = 16
-    private const val MAX_RAM_VAULT_BYTES = 96L * 1024 * 1024 // 96 MB cap on 4GB Helio G85
+    const val RAM_VAULT_SOFT_LIMIT_BYTES = 36L * 1024 * 1024 // 36 MB soft cap while camera is active (4 GB RAM)
+    const val RAM_VAULT_HARD_LIMIT_BYTES = 64L * 1024 * 1024 // 64 MB hard cap on 4 GB Helio G85
+    private const val MAX_RAM_VAULT_BYTES = RAM_VAULT_HARD_LIMIT_BYTES
+    @Volatile
+    private var isCameraActiveForRamBudget: Boolean = false
     private val MAGIC_HEADER = byteArrayOf(0x47, 0x43, 0x46, 0x31) // "GCF1"
 
     private const val DURESS_SALT_FILE = "salt_duress.dat"
@@ -818,18 +822,44 @@ object GhostCryptoVault {
 
     // --- EPHEMERAL RAM-ONLY VAULT CONTOUR ---
 
+    fun getEffectiveRamVaultLimitBytes(cameraActive: Boolean = isCameraActiveForRamBudget): Long =
+        if (cameraActive) RAM_VAULT_SOFT_LIMIT_BYTES else MAX_RAM_VAULT_BYTES
+
+    fun getRamVaultUsedBytes(): Long = synchronized(ramLock) {
+        ramShots.sumOf { it.bytes.size.toLong() }
+    }
+
+    /**
+     * Signals whether the camera pipeline is currently live so RAM-Only storage tightens from
+     * the 64 MB hard ceiling down to the 36 MB active-camera soft cap on 4 GB Helio G85 devices.
+     */
+    fun setCameraActiveForRamBudget(active: Boolean, trimNow: Boolean = true) {
+        isCameraActiveForRamBudget = active
+        if (active && trimNow) {
+            synchronized(ramLock) {
+                trimRamShotsLocked(RAM_VAULT_SOFT_LIMIT_BYTES)
+            }
+        }
+    }
+
+    private fun trimRamShotsLocked(targetMaxBytes: Long) {
+        var currentTotal = ramShots.sumOf { it.bytes.size.toLong() }
+        while (ramShots.isNotEmpty() && currentTotal > targetMaxBytes) {
+            val oldest = ramShots.removeAt(0)
+            currentTotal -= oldest.bytes.size
+            Arrays.fill(oldest.bytes, 0.toByte())
+        }
+    }
+
     fun addRamShot(
         bytes: ByteArray,
         isVideo: Boolean = false,
         isUncleanQuarantine: Boolean = false
     ): RamShot {
         synchronized(ramLock) {
-            var currentTotal = ramShots.sumOf { it.bytes.size.toLong() }
-            while (ramShots.isNotEmpty() && currentTotal + bytes.size > MAX_RAM_VAULT_BYTES) {
-                val oldest = ramShots.removeAt(0)
-                currentTotal -= oldest.bytes.size
-                Arrays.fill(oldest.bytes, 0.toByte())
-            }
+            val effectiveLimit = getEffectiveRamVaultLimitBytes()
+            val maxExisting = (effectiveLimit - bytes.size.toLong()).coerceAtLeast(0L)
+            trimRamShotsLocked(maxExisting)
             val shot = RamShot(
                 id = UUID.randomUUID().toString().take(8),
                 bytes = bytes,
