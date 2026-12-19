@@ -132,7 +132,7 @@ internal fun GhostVaultExtraDialogs(
                         fontSize = 14.sp
                     )
                     Text(
-                        "Файл будет расшифрован и сохранён в открытую галерею телефона (папка ZverClean) без скрытых меток (0 EXIF).\n\nПосле этого его увидят любые другие приложения и при просмотре телефона.",
+                        "Чистая копия (0 EXIF) появится в папке ZverClean, и её сразу увидит Fossify / системная галерея.\n\nЗашифрованный оригинал останется в Сейфе. В любой момент нажми «СКРЫТЬ» — копия исчезнет из галереи.",
                         color = Color.White,
                         fontSize = 12.sp,
                         lineHeight = 17.sp
@@ -159,6 +159,11 @@ internal fun GhostVaultExtraDialogs(
                                     state.statusMessage = "⛔ ЭКСПОРТ ЗАПРЕЩЁН: ФАЙЛ В КАРАНТИНЕ (НЕ ОЧИЩЕН ОТ МЕТАДАННЫХ)"
                                     return@Button
                                 }
+                                val vaultKey = state.currentGalleryMirrorKey()
+                                if (vaultKey == null) {
+                                    state.statusMessage = "ОШИБКА: ФАЙЛ НЕ ВЫБРАН"
+                                    return@Button
+                                }
                                 scope.launch {
                                     try {
                                         val isVideo = state.selectedFile?.let { GhostCryptoVault.isVideoFile(it) }
@@ -172,8 +177,9 @@ internal fun GhostVaultExtraDialogs(
                                                     ?: throw IllegalStateException("Кадр не найден в ОЗУ")
                                             }
                                             try {
-                                                VaultCleanExporter.exportBytesToSystemGallery(
+                                                VaultCleanExporter.publishToGalleryReversible(
                                                     context = context,
+                                                    vaultKey = vaultKey,
                                                     plainBytes = rawBytes,
                                                     isVideo = isVideo
                                                 )
@@ -181,7 +187,8 @@ internal fun GhostVaultExtraDialogs(
                                                 Arrays.fill(rawBytes, 0.toByte())
                                             }
                                         }
-                                        state.statusMessage = "🖼 В ГАЛЕРЕЕ (0 МЕТОК): ${exported.displayName}"
+                                        state.refreshGalleryMirrors(context)
+                                        state.statusMessage = "👁 В ГАЛЕРЕЕ / FOSSIFY (0 МЕТОК): ${exported.displayName}"
                                     } catch (e: Exception) {
                                         state.statusMessage = "ОШИБКА ЭКСПОРТА В ГАЛЕРЕЮ: ${e.message}"
                                     }
@@ -192,7 +199,7 @@ internal fun GhostVaultExtraDialogs(
                                 .heightIn(min = 48.dp)
                                 .testTag("vault_confirm_gallery_export_btn")
                         ) {
-                            Text("ДА, В ГАЛЕРЕЮ", color = Color.Black, fontWeight = FontWeight.Bold)
+                            Text("ПОКАЗАТЬ", color = Color.Black, fontWeight = FontWeight.Bold)
                         }
                     }
                 }

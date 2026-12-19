@@ -16,6 +16,7 @@ import com.example.crypto.EncryptedMediaDataSource
 import com.example.crypto.GhostCryptoVault
 import com.example.crypto.MonoVaultEngine
 import com.example.crypto.StorageBudget
+import com.example.crypto.VaultCleanExporter
 import com.example.crypto.VaultIndexEngine
 import com.example.crypto.VaultMigrator
 import com.example.security.ZverPrefs
@@ -125,6 +126,24 @@ internal class GhostVaultUiState(
     var isRunningVaultDiag by mutableStateOf(false)
     var isImportingQuarantine by mutableStateOf(false)
     var statusMessage by mutableStateOf<String?>(null)
+    var visibleGalleryMirrorKeys by mutableStateOf(emptySet<String>())
+
+    val visibleGalleryMirrorsCount: Int
+        get() = visibleGalleryMirrorKeys.size
+
+    fun currentGalleryMirrorKey(): String? =
+        selectedFile?.name
+            ?: selectedRamId?.let { "ram_$it" }
+            ?: selectedMonoId?.let { "mono_$it" }
+
+    fun isCurrentItemVisibleInGallery(): Boolean {
+        val key = currentGalleryMirrorKey() ?: return false
+        return key in visibleGalleryMirrorKeys
+    }
+
+    fun refreshGalleryMirrors(context: Context) {
+        visibleGalleryMirrorKeys = VaultCleanExporter.listVisibleGalleryMirrorKeys(context)
+    }
 
     val isViewingItem: Boolean
         get() = selectedFile != null || selectedRamId != null || selectedMonoId != null
@@ -189,7 +208,7 @@ internal class GhostVaultUiState(
                     }
                     decryptedRawBytes = raw
                     decryptedBitmap = withContext(Dispatchers.Default) {
-                        BitmapFactory.decodeByteArray(raw, 0, raw.size)
+                        decodePreviewBitmap(raw, maxDim = 2048)
                     }
                 }
                 lastDecryptError = null
@@ -226,7 +245,8 @@ internal class GhostVaultUiState(
                     val allocStats = MonoVaultEngine.getAllocationStats(context)
                     val fmtBreakdown = VaultMigrator.inspectFormatBreakdown(context, prof)
                     val freeBadge = StorageBudget.formatFreeSpaceBadge(context)
-                    VaultSnapshot(f, idx, r, m, purged, mStats, allocStats, fmtBreakdown, freeBadge)
+                    val mirrorKeys = VaultCleanExporter.listVisibleGalleryMirrorKeys(context)
+                    VaultSnapshot(f, idx, r, m, purged, mStats, allocStats, fmtBreakdown, freeBadge, mirrorKeys)
                 }
                 vaultFiles = snap.files
                 vaultIndexMap = snap.indexMap
@@ -236,6 +256,7 @@ internal class GhostVaultUiState(
                 monoAllocStats = snap.monoAllocStats
                 formatBreakdown = snap.formatBreakdown
                 freeSpaceBadge = snap.freeBadge
+                visibleGalleryMirrorKeys = snap.visibleMirrorKeys
                 if (snap.purgedCount > 0) {
                     statusMessage = "⏳ АВТО-ШРЕДЕР TTL: УНИЧТОЖЕНО ${snap.purgedCount} ФАЙЛ(ОВ)"
                 }
@@ -301,8 +322,47 @@ private data class VaultSnapshot(
     val monoStats: MonoVaultEngine.ZoneStats,
     val monoAllocStats: MonoVaultEngine.ContainerAllocationStats,
     val formatBreakdown: VaultMigrator.FormatBreakdown,
-    val freeBadge: String
+    val freeBadge: String,
+    val visibleMirrorKeys: Set<String>
 )
+
+/**
+ * Safely decodes preview bitmaps with inSampleSize downsampling so large photos
+ * never stall or OOM on 4 GB Helio G85 devices.
+ */
+internal fun decodePreviewBitmap(bytes: ByteArray, maxDim: Int = 2048): Bitmap? {
+    if (bytes.isEmpty()) return null
+    return try {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        val w = bounds.outWidth
+        val h = bounds.outHeight
+        if (w <= 0 || h <= 0) {
+            return BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+        }
+        var sample = 1
+        while ((w / sample) > maxDim || (h / sample) > maxDim) {
+            sample *= 2
+        }
+        val opts = BitmapFactory.Options().apply {
+            inSampleSize = sample
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+    } catch (_: OutOfMemoryError) {
+        try {
+            val fallback = BitmapFactory.Options().apply {
+                inSampleSize = 4
+                inPreferredConfig = Bitmap.Config.RGB_565
+            }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, fallback)
+        } catch (_: Throwable) {
+            null
+        }
+    } catch (_: Throwable) {
+        null
+    }
+}
 
 internal suspend fun selectedVideoOrFileBytes(
     context: Context,

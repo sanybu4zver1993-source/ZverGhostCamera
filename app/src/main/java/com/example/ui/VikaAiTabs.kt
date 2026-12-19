@@ -1618,92 +1618,160 @@ private fun VikaChatMessageCard(
     onCopy: () -> Unit
 ) {
     val timeStr = remember(entry.timestampMs) {
-        SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date(entry.timestampMs))
+        SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(entry.timestampMs))
     }
     val attachmentBadge = when {
-        entry.hadImage && entry.engineBadge.contains("ВИДЕО", ignoreCase = true) -> "🎬 Видеокадры переданы"
-        entry.hadImage -> "📸 Кадр передан"
-        else -> "💬 Без фото"
+        entry.hadImage && entry.engineBadge.contains("ВИДЕО", ignoreCase = true) -> "Видеокадры"
+        entry.hadImage -> "Кадр"
+        else -> "Текст"
     }
-    Column(
+    val accent = if (entry.isError) TabRed else TabGreen
+
+    Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .background(TabCard, RoundedCornerShape(12.dp))
-            .border(
-                1.dp,
-                if (entry.isError) TabRed.copy(alpha = 0.6f) else TabGreen.copy(alpha = 0.35f),
-                RoundedCornerShape(12.dp)
-            )
-            .padding(10.dp)
+            .testTag("vika_chat_message_card"),
+        color = Color(0xFF0E151C),
+        shape = RoundedCornerShape(14.dp),
+        border = androidx.compose.foundation.BorderStroke(
+            1.dp,
+            if (entry.isError) TabRed.copy(alpha = 0.55f) else Color(0xFF233442)
+        )
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Text(
-                text = "${if (entry.hadImage) "📸 " else ""}${entry.userTask}",
-                color = TabCyan,
-                fontFamily = FontFamily.Monospace,
-                fontWeight = FontWeight.Bold,
-                fontSize = 10.sp,
-                modifier = Modifier.weight(1f),
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
-            Spacer(modifier = Modifier.width(6.dp))
-            Text(
-                text = timeStr,
-                color = TabMuted,
-                fontFamily = FontFamily.Monospace,
-                fontSize = 9.sp
-            )
-        }
-        Spacer(modifier = Modifier.height(4.dp))
-        Text(
-            text = attachmentBadge,
-            color = if (entry.hadImage) TabGreen else TabMuted,
-            fontFamily = FontFamily.Monospace,
-            fontWeight = FontWeight.Bold,
-            fontSize = 9.sp
-        )
-        Spacer(modifier = Modifier.height(6.dp))
-        Text(
-            text = entry.replyText,
-            color = if (entry.isError) TabRed else Color.White,
-            fontSize = 12.sp,
-            lineHeight = 17.sp
-        )
-        Spacer(modifier = Modifier.height(6.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = "[${entry.engineBadge}] • ${entry.modelId} • ${entry.latencyMs}мс • ${entry.totalTokens} ток.",
-                color = TabMuted,
-                fontFamily = FontFamily.Monospace,
-                fontSize = 8.sp,
-                modifier = Modifier.weight(1f),
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
-            Box(
-                modifier = Modifier
-                    .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-                    .clip(RoundedCornerShape(6.dp))
-                    .clickable(onClick = onCopy)
-                    .padding(horizontal = 8.dp, vertical = 6.dp),
-                contentAlignment = Alignment.Center
+            // User prompt bubble
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                color = Color(0xFF152530),
+                shape = RoundedCornerShape(10.dp),
+                border = androidx.compose.foundation.BorderStroke(1.dp, TabCyan.copy(alpha = 0.35f))
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.Top
+                ) {
+                    Text(
+                        text = entry.userTask,
+                        color = Color(0xFFE6F7FF),
+                        fontSize = 12.sp,
+                        lineHeight = 17.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.weight(1f),
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = timeStr,
+                        color = TabMuted,
+                        fontSize = 10.sp
+                    )
+                }
+            }
+
+            // Assistant reply header pills
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Surface(
+                    color = accent.copy(alpha = 0.14f),
+                    shape = RoundedCornerShape(999.dp),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, accent.copy(alpha = 0.4f))
+                ) {
+                    Text(
+                        text = if (entry.isError) "Ошибка" else "Вика",
+                        color = accent,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 10.sp,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                    )
+                }
+                Surface(
+                    color = Color(0xFF162028),
+                    shape = RoundedCornerShape(999.dp),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF233442))
+                ) {
+                    Text(
+                        text = attachmentBadge,
+                        color = if (entry.hadImage) TabCyan else TabMuted,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                    )
+                }
+                Spacer(modifier = Modifier.weight(1f))
+                Text(
+                    text = entry.engineBadge,
+                    color = TabMuted,
+                    fontSize = 10.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            // Selectable readable reply block
+            androidx.compose.foundation.text.selection.SelectionContainer {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    color = if (entry.isError) TabRed.copy(alpha = 0.08f) else Color(0xFF111A22),
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    Text(
+                        text = entry.replyText,
+                        color = if (entry.isError) Color(0xFFFF8DA6) else Color(0xFFF2F7FA),
+                        fontSize = 13.sp,
+                        lineHeight = 19.sp,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp)
+                            .testTag("vika_chat_reply_text")
+                    )
+                }
+            }
+
+            // Footer metadata + >= 48.dp Copy button
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "КОПИРОВАТЬ",
-                    color = TabGreen,
-                    fontFamily = FontFamily.Monospace,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 9.sp
+                    text = "${entry.modelId} • ${entry.latencyMs} мс • ${entry.totalTokens} ток.",
+                    color = TabMuted,
+                    fontSize = 10.sp,
+                    modifier = Modifier.weight(1f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
+                Spacer(modifier = Modifier.width(8.dp))
+                Box(
+                    modifier = Modifier
+                        .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(TabGreen.copy(alpha = 0.12f))
+                        .border(1.dp, TabGreen.copy(alpha = 0.35f), RoundedCornerShape(8.dp))
+                        .clickable(onClick = onCopy)
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                        .testTag("vika_chat_copy_btn"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "Копировать",
+                        color = TabGreen,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 11.sp
+                    )
+                }
             }
         }
     }

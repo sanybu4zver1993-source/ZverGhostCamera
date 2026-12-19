@@ -21,6 +21,8 @@ import java.util.UUID
 object VaultCleanExporter {
 
     const val EXPORT_SUBDIR = "ZverClean"
+    internal const val PREFS_GALLERY_MIRRORS = "zver_gallery_mirror_prefs"
+    private const val KEY_MIRROR_MAP = "mirror_entries"
 
     data class GalleryExportResult(
         val uri: Uri,
@@ -28,6 +30,101 @@ object VaultCleanExporter {
         val mimeType: String,
         val bytesWritten: Int
     )
+
+    data class MirrorEntry(
+        val vaultKey: String,
+        val uriString: String,
+        val displayName: String,
+        val isVideo: Boolean
+    )
+
+    private fun mirrorPrefs(context: Context) =
+        context.getSharedPreferences(PREFS_GALLERY_MIRRORS, Context.MODE_PRIVATE)
+
+    internal fun encodeMirrorEntry(entry: MirrorEntry): String =
+        "${entry.uriString}|${entry.displayName}|${if (entry.isVideo) "1" else "0"}"
+
+    internal fun decodeMirrorEntry(vaultKey: String, raw: String): MirrorEntry? {
+        val parts = raw.split("|")
+        if (parts.size < 3 || parts[0].isBlank()) return null
+        return MirrorEntry(
+            vaultKey = vaultKey,
+            uriString = parts[0],
+            displayName = parts[1],
+            isVideo = parts[2] == "1"
+        )
+    }
+
+    internal fun saveMirrorRecord(context: Context, entry: MirrorEntry) {
+        val prefs = mirrorPrefs(context)
+        prefs.edit().putString("k_${entry.vaultKey}", encodeMirrorEntry(entry)).apply()
+    }
+
+    internal fun removeMirrorRecord(context: Context, vaultKey: String) {
+        mirrorPrefs(context).edit().remove("k_$vaultKey").apply()
+    }
+
+    fun listVisibleGalleryMirrorKeys(context: Context): Set<String> {
+        val all = mirrorPrefs(context).all
+        return all.keys
+            .filter { it.startsWith("k_") }
+            .map { it.removePrefix("k_") }
+            .toSet()
+    }
+
+    fun getVisibleGalleryMirrorsCount(context: Context): Int =
+        listVisibleGalleryMirrorKeys(context).size
+
+    fun isGalleryMirrorVisible(context: Context, vaultKey: String): Boolean =
+        mirrorPrefs(context).contains("k_$vaultKey")
+
+    fun getMirrorEntry(context: Context, vaultKey: String): MirrorEntry? {
+        val raw = mirrorPrefs(context).getString("k_$vaultKey", null) ?: return null
+        return decodeMirrorEntry(vaultKey, raw)
+    }
+
+    /**
+     * Publishes a clean sanitized mirror copy into MediaStore (Pictures/ZverClean or Movies/ZverClean)
+     * so Fossify Gallery ("Васиха") or any Android 10-15 Photo Picker sees it immediately, while
+     * recording the MediaStore URI so the user can hide/remove it again without touching the Vault master.
+     */
+    fun publishToGalleryReversible(
+        context: Context,
+        vaultKey: String,
+        plainBytes: ByteArray,
+        isVideo: Boolean
+    ): GalleryExportResult {
+        // Avoid leaving duplicate mirrors for the same vault item
+        if (isGalleryMirrorVisible(context, vaultKey)) {
+            hideFromGalleryReversible(context, vaultKey)
+        }
+        val exported = exportBytesToSystemGallery(context, plainBytes, isVideo)
+        saveMirrorRecord(
+            context,
+            MirrorEntry(
+                vaultKey = vaultKey,
+                uriString = exported.uri.toString(),
+                displayName = exported.displayName,
+                isVideo = isVideo
+            )
+        )
+        return exported
+    }
+
+    /**
+     * Removes ONLY the public MediaStore mirror copy for the specified vault item.
+     * The encrypted master inside the Vault stays untouched.
+     */
+    fun hideFromGalleryReversible(context: Context, vaultKey: String): Boolean {
+        val entry = getMirrorEntry(context, vaultKey) ?: return false
+        var removedFromMediaStore = false
+        try {
+            val count = context.contentResolver.delete(Uri.parse(entry.uriString), null, null)
+            removedFromMediaStore = count > 0
+        } catch (_: Exception) {}
+        removeMirrorRecord(context, vaultKey)
+        return removedFromMediaStore
+    }
 
     fun exportBytesToSystemGallery(
         context: Context,
@@ -117,25 +214,39 @@ object VaultCleanExporter {
     }
 
     /**
-     * Deletes only app-owned items previously exported into ZverClean (zero storage permissions needed).
+     * Deletes only app-owned items previously exported into ZverClean (zero storage permissions needed),
+     * sweeping Images, Video, and Audio MediaStore collections and clearing tracked mirror entries.
      */
     fun purgeExportedGalleryCopies(context: Context): Int {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return 0
-        val resolver = context.contentResolver
         var deleted = 0
-        val collections = listOf(
-            MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY),
-            MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
-        )
-        for (uri in collections) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val resolver = context.contentResolver
+            val collections = listOf(
+                MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY),
+                MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY),
+                MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+            )
+            for (uri in collections) {
+                try {
+                    deleted += resolver.delete(
+                        uri,
+                        "${MediaStore.MediaColumns.DISPLAY_NAME} LIKE ? OR ${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ?",
+                        arrayOf("zver_clean_%", "%$EXPORT_SUBDIR%")
+                    )
+                } catch (_: Exception) {}
+            }
+        }
+        // Also delete any tracked mirror URIs directly in case a user moved/renamed display name
+        val prefs = mirrorPrefs(context)
+        val keys = prefs.all.keys.filter { it.startsWith("k_") }
+        for (k in keys) {
+            val raw = prefs.getString(k, null) ?: continue
+            val entry = decodeMirrorEntry(k.removePrefix("k_"), raw) ?: continue
             try {
-                deleted += resolver.delete(
-                    uri,
-                    "${MediaStore.MediaColumns.DISPLAY_NAME} LIKE ? OR ${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ?",
-                    arrayOf("zver_clean_%", "%$EXPORT_SUBDIR%")
-                )
+                deleted += context.contentResolver.delete(Uri.parse(entry.uriString), null, null)
             } catch (_: Exception) {}
         }
+        prefs.edit().clear().apply()
         return deleted
     }
 }

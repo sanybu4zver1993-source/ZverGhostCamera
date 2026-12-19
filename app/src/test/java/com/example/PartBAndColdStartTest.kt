@@ -315,10 +315,10 @@ class PartBAndColdStartTest {
 
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("retro_reflection_overlay").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("drawer_eis_toggle").performClick()
-        composeTestRule.onNodeWithTag("drawer_retro_scan_btn").performClick()
-        composeTestRule.onNodeWithTag("drawer_timelapse_toggle").performClick()
-        composeTestRule.onNodeWithTag("drawer_selftest_btn").performClick()
+        composeTestRule.onNodeWithTag("drawer_eis_toggle").performScrollTo().performClick()
+        composeTestRule.onNodeWithTag("drawer_retro_scan_btn").performScrollTo().performClick()
+        composeTestRule.onNodeWithTag("drawer_timelapse_toggle").performScrollTo().performClick()
+        composeTestRule.onNodeWithTag("drawer_selftest_btn").performScrollTo().performClick()
         composeTestRule.waitForIdle()
 
         assertTrue(eisToggled)

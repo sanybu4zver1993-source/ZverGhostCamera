@@ -407,11 +407,14 @@ class PartRMultiProviderAiTest {
     }
 
     @Test
-    fun ghostSettingsDialogAiVikaTabHasProviderModelAndRoleDropdowns() {
+    fun ghostSettingsDialogAiVikaTabShowsReadOnlySummaryAndOpenButton() {
+        var openedVika = false
+        var dismissed = false
         composeRule.setContent {
             GhostSettingsDialog(
-                onDismiss = {},
-                onStatusMessage = {}
+                onDismiss = { dismissed = true },
+                onStatusMessage = {},
+                onOpenVikaSheet = { openedVika = true }
             )
         }
         composeRule.waitForIdle()
@@ -419,13 +422,17 @@ class PartRMultiProviderAiTest {
         composeRule.onNodeWithText("🧠 Нейросеть (Вика)").performClick()
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag("settings_provider_dropdown_btn").assertIsDisplayed().assertHeightIsAtLeast(48.dp).performClick()
+        composeRule.onNodeWithTag("settings_ai_summary_card").assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_provider_dropdown_btn").assertDoesNotExist()
+        composeRule.onNodeWithTag("settings_model_dropdown_btn").assertDoesNotExist()
+        composeRule.onNodeWithTag("settings_role_dropdown_btn").assertDoesNotExist()
+        composeRule.onNodeWithTag("settings_open_vika_ai_btn")
+            .performScrollTo()
+            .assertIsDisplayed()
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("vika_provider_option_openrouter").assertIsDisplayed().performClick()
-        composeRule.waitForIdle()
-        assertEquals(AiProvider.OPENROUTER, ByokManager.activeProviderFlow.value)
-
-        composeRule.onNodeWithTag("settings_model_dropdown_btn").performScrollTo().assertIsDisplayed().assertHeightIsAtLeast(48.dp)
-        composeRule.onNodeWithTag("settings_role_dropdown_btn").performScrollTo().assertIsDisplayed().assertHeightIsAtLeast(48.dp)
+        assertTrue(dismissed)
+        assertTrue(openedVika)
     }
 }

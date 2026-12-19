@@ -355,9 +355,9 @@ class PartGPolishAndLogFixesTest {
         }
         composeTestRule.waitForIdle()
 
-        // Top compact HUD pill + drawer + top 3-dots button
+        // Top compact HUD pill + unified bottom sheet + top 3-dots button
         composeTestRule.onNodeWithText("ZVER").assertIsDisplayed()
-        composeTestRule.onNodeWithText("▲ Свернуть панель").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("unified_camera_tools_sheet").assertIsDisplayed()
         composeTestRule.onNodeWithTag("top_overflow_menu_button")
             .assertIsDisplayed()
             .assertWidthIsAtLeast(48.dp)
@@ -379,22 +379,27 @@ class PartGPolishAndLogFixesTest {
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithText("▲").assertIsDisplayed()
 
-        // Open top Chrome-style 3-dots menu
-        composeTestRule.onNodeWithTag("top_overflow_menu_button").performClick()
-        composeTestRule.mainClock.advanceTimeBy(300L)
-        composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithTag("torch_button").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("flip_camera_button").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("tools_drawer_button").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("top_menu_settings_button").assertIsDisplayed()
-        composeTestRule.onNodeWithText("Открыть PRO-панель").assertIsDisplayed()
-        composeTestRule.onNodeWithText("Самодиагностика")
+        // Verify unified tools sheet quick strip + grouped sections + >=48dp controls
+        composeTestRule.onNodeWithTag("torch_button")
+            .assertIsDisplayed()
+            .assertHeightIsAtLeast(48.dp)
+        composeTestRule.onNodeWithTag("flip_camera_button")
+            .assertIsDisplayed()
+            .assertHeightIsAtLeast(48.dp)
+        composeTestRule.onNodeWithTag("top_menu_settings_button")
+            .assertIsDisplayed()
+            .assertHeightIsAtLeast(48.dp)
+        composeTestRule.onNodeWithTag("drawer_pro_toggle")
             .performScrollTo()
             .assertIsDisplayed()
-
-        // Scroll back to quick icons and click flip camera to dismiss top menu
-        composeTestRule.onNodeWithTag("flip_camera_button")
+            .assertHeightIsAtLeast(48.dp)
+        composeTestRule.onNodeWithTag("drawer_selftest_btn")
             .performScrollTo()
+            .assertIsDisplayed()
+            .assertHeightIsAtLeast(48.dp)
+
+        // Click flip camera quick button to dismiss unified sheet
+        composeTestRule.onNodeWithTag("flip_camera_button")
             .performClick()
         composeTestRule.mainClock.advanceTimeBy(300L)
         composeTestRule.waitForIdle()

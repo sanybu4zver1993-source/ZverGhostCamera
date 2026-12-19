@@ -618,4 +618,27 @@
 - **Debug сборка (`compile_applet`):** `BUILD VERIFIED` (API 35).
 - **На физическом устройстве Redmi 13C (`23108RN04Y`, Android 15 / HyperOS 2.0):** стресс-прогон 20 циклов старт/стоп, 60-секундное видео, замеры `dumpsys meminfo` и `ffprobe` — `UNVERIFIED` до проверки на устройстве.
 
+---
 
+## 2026-12-19 — Часть 3 (Part U: Единый UI, чистые настройки, читаемые ответы ИИ, плавный Сейф и обратимый режим Fossify-галереи)
+
+### 1. Реализованные изменения
+- **`Theme.kt`:** Добавлена централизованная тёмная M3-палитра `ZverColors`, `ZverDarkColorScheme`, `ZverLightColorScheme`, `ZverShapes` и `ZverTheme` (с делегированием `MyApplicationTheme`).
+- **`CyberVisorEngine.kt`:** Метка режима `DERMA_UV_SIM` переименована из «Рентген кожи» / «РЕНТГЕН» в честный «Контраст кожи» / «КОНТРАСТ» с явным уточнением «не медаппарат».
+- **`CameraToolsBottomSheet.kt` (новый файл) и `CameraHudComponents.kt`:** Старое верхнее выпадающее меню `⋮` и громоздкий floating `CameraToolsDrawer` объединены в единую контекстную M3-шторку `CameraToolsBottomSheet` (`unified_camera_tools_sheet`, быстрая полоса `torch_button`, `flip_camera_button`, `tools_sheet_vika_button`, `top_menu_settings_button`, группированные разделы, `panic_shred_button`, `>= 48.dp`, `navigationBarsPadding()`).
+- **`GhostSettingsDialog.kt`:** Из вкладки `SettingsTab.AI_VIKA` удалён дублирующий редактор провайдера/ключа/модели/роли/промпта/рассуждений и неиспользуемая `SettingsReasoningSection`; оставлена read-only сводка (`settings_ai_summary_card`), одна кнопка «Открыть Вика ИИ» (`settings_open_vika_ai_btn`) и сетевой журнал при наличии записей.
+- **`VikaAiTabs.kt`:** Карточка `VikaChatMessageCard` переработана: `SelectionContainer`, явное визуальное разделение вопроса и ответа Вики, бейджи, `13.sp`/`19.sp` межстрочный интервал и `>= 48.dp` кнопка копирования.
+- **`VaultCleanExporter.kt`, `GhostVaultState.kt`, `GhostVaultViewerPanel.kt`, `GhostVaultExtraDialogs.kt`, `GhostVaultListTabs.kt`:**
+  - Реализован обратимый режим видимости в Fossify Gallery / системном Photo Picker (`zver_gallery_mirror_prefs`: `publishToGalleryReversible`, `hideFromGalleryReversible`, `isGalleryMirrorVisible`, `listVisibleGalleryMirrorKeys`, `getVisibleGalleryMirrorsCount`); `purgeExportedGalleryCopies` расширен на `MediaStore.Audio.Media`.
+  - В `VaultViewerToolbar` все кнопки приведены к `>= 48.dp`, а `vault_export_gallery_btn` стал живым переключателем «В ГАЛЕРЕЮ» ↔ «СКРЫТЬ» (скрывает только публичную копию, оставляя зашифрованный `.gcf` в Сейфе).
+  - В `VaultDiskTabContent` добавлена полоса «В галерее (Fossify): N • СКРЫТЬ ВСЕ» (`vault_gallery_mirrors_bar`, `vault_hide_all_gallery_btn`).
+  - Добавлен безопасный декодер `decodePreviewBitmap(bytes, maxDim = 2048)` с `inSampleSize` для открытия фото в Disk/Mono/RAM без OOM и фризов на 4 ГБ Helio G85.
+- **Тесты (`PartUUiAndGalleryVisibilityTest.kt`, обновления `PartB`/`PartG`/`PartI`/`PartR`/`PartS`):**
+  - Добавлено 5 тестов `PartUUiAndGalleryVisibilityTest` (честная метка `DERMA_UV_SIM`, `CameraToolsBottomSheet`, read-only сводка AI в `GhostSettingsDialog`, обратимый трекинг зеркал `VaultCleanExporter`, безопасный `decodePreviewBitmap`).
+
+### 2. Верификация Части 3
+- **Локальные тесты (`./gradlew :app:testDebugUnitTest`):** `TEST VERIFIED` — **`CLASSES=38 TOTAL=204 FAILURES=0 ERRORS=0 SKIPPED=0`**.
+- **Release R8 сборка (`./gradlew :app:minifyReleaseWithR8`):** `BUILD VERIFIED` (`BUILD SUCCESSFUL`).
+- **Аудит DEX Release (`dexdump -d` по `classes.dex`):** `TOTAL_METHODS=51752 MAX_REGS=241 HIGH_REG_METHODS_GE_256=0`.
+- **Debug сборка (`compile_applet`):** `BUILD VERIFIED`.
+- **На физическом устройстве Redmi 13C (`23108RN04Y`, Android 15 / HyperOS 2.0):** визуальная оценка единой шторки, читаемости ответов Вики, плавности открытия фото/видео и живой показ/скрытие копий в Fossify Gallery — `UNVERIFIED` до проверки на устройстве.

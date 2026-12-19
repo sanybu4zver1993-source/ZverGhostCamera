@@ -270,40 +270,47 @@ internal fun CameraTopHudAndDrawer(
 
             Spacer(modifier = Modifier.width(8.dp))
 
-            // Chrome-style top-right 3-dots menu button (with tiny active-tools badge)
-            TopOverflowMenuButton(
-                expanded = isTopOverflowMenuOpen,
-                activeToolsCount = activeToolsCount,
-                isTorchActive = isTorchActive,
-                isToolsDrawerOpen = isToolsDrawerOpen,
-                isProPanelExpanded = isProPanelExpanded,
-                isHistogramEnabled = isHistogramEnabled,
-                isZebraEnabled = isZebraEnabled,
-                isFocusPeakingEnabled = isFocusPeakingEnabled,
-                isGyroEisEnabled = isGyroEisEnabled,
-                isAudioWatcherActive = isAudioWatcherActive,
-                isRetroScanning = isRetroScanning,
-                onOpenMenu = onOpenOverflowMenu,
-                onDismissMenu = onDismissOverflowMenu,
-                onToggleTorch = onToggleTorch,
-                onFlipCamera = onFlipCamera,
-                onToggleDrawer = onToggleDrawer,
-                onOpenSettings = onOpenSettings,
-                onToggleProPanel = onToggleProPanel,
-                onToggleHistogram = onToggleHistogram,
-                onToggleZebra = onToggleZebra,
-                onToggleFocusPeaking = onToggleFocusPeaking,
-                onToggleGyroEis = onToggleGyroEis,
-                onToggleAudioWatcher = onToggleAudioWatcher,
-                onTriggerRetroScan = onTriggerRetroScan,
-                onOpenPcbLab = onOpenPcbLab,
-                onOpenSelfTest = onOpenSelfTest,
-                onOpenCamouflage = onOpenCamouflage,
-                onActivateStealth = onActivateStealth,
-                onOpenVikaSheet = onOpenVikaSheet,
-                onOpenPanicShred = onOpenPanicShred,
-                onOpenObscuraPicker = onOpenObscuraPicker
-            )
+            // Unified single-tap menu button opening the contextual Bottom Sheet
+            Box(contentAlignment = Alignment.TopEnd) {
+                IconButton(
+                    onClick = { onOpenOverflowMenu() },
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .background(CyberBlack.copy(alpha = 0.56f))
+                        .border(
+                            1.dp,
+                            if (isTopOverflowMenuOpen || isToolsDrawerOpen || activeToolsCount > 0 || isTorchActive) CyberGreen.copy(alpha = 0.65f) else CyberBorder,
+                            CircleShape
+                        )
+                        .testTag("top_overflow_menu_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.MoreVert,
+                        contentDescription = "Инструменты и меню",
+                        tint = Color.White,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+                if (activeToolsCount > 0 && !isTopOverflowMenuOpen && !isToolsDrawerOpen) {
+                    Box(
+                        modifier = Modifier
+                            .padding(top = 3.dp, end = 3.dp)
+                            .size(15.dp)
+                            .clip(CircleShape)
+                            .background(CyberGreen),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = activeToolsCount.toString(),
+                            color = Color.Black,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 8.sp
+                        )
+                    }
+                }
+            }
         }
 
         if (pinSessionLockedWarning) {
@@ -333,55 +340,65 @@ internal fun CameraTopHudAndDrawer(
             }
         }
 
-        CameraToolsDrawer(
-            visible = isToolsDrawerOpen,
-            isFocusPeakingEnabled = isFocusPeakingEnabled,
-            isFalseColorEnabled = isFalseColorEnabled,
-            isDocumentModeActive = isDocumentModeActive,
-            isDcpDehazeActive = isDcpDehazeActive,
-            isAutoShutterEnabled = isAutoShutterEnabled,
-            isFocusBracketingActive = isFocusBracketingActive,
-            timerSeconds = timerSeconds,
-            isVoiceControlActive = isVoiceControlActive,
-            isAssistModeActive = isAssistModeActive,
-            isProPanelExpanded = isProPanelExpanded,
-            isHistogramEnabled = isHistogramEnabled,
-            isZebraEnabled = isZebraEnabled,
-            photoIqProfile = photoIqProfile,
-            multiFrameMode = multiFrameMode,
-            showPcbLabDialog = showPcbLabDialog,
-            isAudioWatcherActive = isAudioWatcherActive,
-            audioThresholdDbfs = audioThresholdDbfs,
-            isGyroEisEnabled = isGyroEisEnabled,
-            isRetroScanning = isRetroScanning,
-            isTimeLapseRecording = isTimeLapseRecording,
-            timeLapseIntervalMs = timeLapseIntervalMs,
-            onToggleFocusPeaking = onToggleFocusPeaking,
-            onToggleFalseColor = onToggleFalseColor,
-            onToggleDocumentMode = onToggleDocumentMode,
-            onToggleDcpDehaze = onToggleDcpDehaze,
-            onToggleAutoShutter = onToggleAutoShutter,
-            onToggleFocusBracketing = onToggleFocusBracketing,
-            onCycleTimer = onCycleTimer,
-            onToggleVoiceControl = onToggleVoiceControl,
-            onActivateStealth = onActivateStealth,
-            onOpenCamouflage = onOpenCamouflage,
-            onToggleAssistMode = onToggleAssistMode,
-            onOpenSettings = onOpenSettings,
-            onToggleProPanel = onToggleProPanel,
-            onToggleHistogram = onToggleHistogram,
-            onToggleZebra = onToggleZebra,
-            onCyclePhotoIq = onCyclePhotoIq,
-            onCycleMultiFrame = onCycleMultiFrame,
-            onOpenPcbLab = onOpenPcbLab,
-            onToggleAudioWatcher = onToggleAudioWatcher,
-            onToggleGyroEis = onToggleGyroEis,
-            onTriggerRetroScan = onTriggerRetroScan,
-            onToggleTimeLapse = onToggleTimeLapse,
-            onOpenSelfTest = onOpenSelfTest,
-            onOpenPanicShred = onOpenPanicShred,
-            onCloseDrawer = onCloseDrawer
-        )
+        if (isToolsDrawerOpen || isTopOverflowMenuOpen) {
+            CameraToolsBottomSheet(
+                activeToolsCount = activeToolsCount,
+                isTorchActive = isTorchActive,
+                isFocusPeakingEnabled = isFocusPeakingEnabled,
+                isFalseColorEnabled = isFalseColorEnabled,
+                isDocumentModeActive = isDocumentModeActive,
+                isDcpDehazeActive = isDcpDehazeActive,
+                isAutoShutterEnabled = isAutoShutterEnabled,
+                isFocusBracketingActive = isFocusBracketingActive,
+                timerSeconds = timerSeconds,
+                isVoiceControlActive = isVoiceControlActive,
+                isAssistModeActive = isAssistModeActive,
+                isProPanelExpanded = isProPanelExpanded,
+                isHistogramEnabled = isHistogramEnabled,
+                isZebraEnabled = isZebraEnabled,
+                photoIqProfile = photoIqProfile,
+                multiFrameMode = multiFrameMode,
+                showPcbLabDialog = showPcbLabDialog,
+                isAudioWatcherActive = isAudioWatcherActive,
+                audioThresholdDbfs = audioThresholdDbfs,
+                isGyroEisEnabled = isGyroEisEnabled,
+                isRetroScanning = isRetroScanning,
+                isTimeLapseRecording = isTimeLapseRecording,
+                timeLapseIntervalMs = timeLapseIntervalMs,
+                onDismiss = {
+                    onDismissOverflowMenu()
+                    onCloseDrawer()
+                },
+                onToggleTorch = onToggleTorch,
+                onFlipCamera = onFlipCamera,
+                onOpenVikaSheet = onOpenVikaSheet,
+                onOpenSettings = onOpenSettings,
+                onOpenObscuraPicker = onOpenObscuraPicker,
+                onToggleFocusPeaking = onToggleFocusPeaking,
+                onToggleFalseColor = onToggleFalseColor,
+                onToggleDocumentMode = onToggleDocumentMode,
+                onToggleDcpDehaze = onToggleDcpDehaze,
+                onToggleAutoShutter = onToggleAutoShutter,
+                onToggleFocusBracketing = onToggleFocusBracketing,
+                onCycleTimer = onCycleTimer,
+                onToggleVoiceControl = onToggleVoiceControl,
+                onActivateStealth = onActivateStealth,
+                onOpenCamouflage = onOpenCamouflage,
+                onToggleAssistMode = onToggleAssistMode,
+                onToggleProPanel = onToggleProPanel,
+                onToggleHistogram = onToggleHistogram,
+                onToggleZebra = onToggleZebra,
+                onCyclePhotoIq = onCyclePhotoIq,
+                onCycleMultiFrame = onCycleMultiFrame,
+                onOpenPcbLab = onOpenPcbLab,
+                onToggleAudioWatcher = onToggleAudioWatcher,
+                onToggleGyroEis = onToggleGyroEis,
+                onTriggerRetroScan = onTriggerRetroScan,
+                onToggleTimeLapse = onToggleTimeLapse,
+                onOpenSelfTest = onOpenSelfTest,
+                onOpenPanicShred = onOpenPanicShred
+            )
+        }
 
         RecordingAndStatusBanner(
             isCapturing = isCapturing,
@@ -404,617 +421,6 @@ internal fun CameraTopHudAndDrawer(
     }
 }
 
-@Composable
-private fun TopOverflowMenuButton(
-    expanded: Boolean,
-    activeToolsCount: Int,
-    isTorchActive: Boolean,
-    isToolsDrawerOpen: Boolean,
-    isProPanelExpanded: Boolean,
-    isHistogramEnabled: Boolean,
-    isZebraEnabled: Boolean,
-    isFocusPeakingEnabled: Boolean,
-    isGyroEisEnabled: Boolean,
-    isAudioWatcherActive: Boolean,
-    isRetroScanning: Boolean,
-    onOpenMenu: () -> Unit,
-    onDismissMenu: () -> Unit,
-    onToggleTorch: () -> Unit,
-    onFlipCamera: () -> Unit,
-    onToggleDrawer: () -> Unit,
-    onOpenSettings: () -> Unit,
-    onToggleProPanel: () -> Unit,
-    onToggleHistogram: () -> Unit,
-    onToggleZebra: () -> Unit,
-    onToggleFocusPeaking: () -> Unit,
-    onToggleGyroEis: () -> Unit,
-    onToggleAudioWatcher: () -> Unit,
-    onTriggerRetroScan: () -> Unit,
-    onOpenPcbLab: () -> Unit,
-    onOpenSelfTest: () -> Unit,
-    onOpenCamouflage: () -> Unit,
-    onActivateStealth: () -> Unit,
-    onOpenVikaSheet: () -> Unit,
-    onOpenPanicShred: () -> Unit,
-    onOpenObscuraPicker: () -> Unit = {}
-) {
-    Box(contentAlignment = Alignment.TopEnd) {
-        IconButton(
-            onClick = onOpenMenu,
-            modifier = Modifier
-                .size(48.dp)
-                .clip(CircleShape)
-                .background(CyberBlack.copy(alpha = 0.56f))
-                .border(
-                    1.dp,
-                    if (expanded || activeToolsCount > 0 || isTorchActive) CyberGreen.copy(alpha = 0.65f) else CyberBorder,
-                    CircleShape
-                )
-                .testTag("top_overflow_menu_button")
-        ) {
-            Icon(
-                imageVector = Icons.Default.MoreVert,
-                contentDescription = "Верхнее меню",
-                tint = Color.White,
-                modifier = Modifier.size(22.dp)
-            )
-        }
-        if (activeToolsCount > 0 && !expanded) {
-            Box(
-                modifier = Modifier
-                    .padding(top = 3.dp, end = 3.dp)
-                    .size(15.dp)
-                    .clip(CircleShape)
-                    .background(CyberGreen),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = activeToolsCount.toString(),
-                    color = Color.Black,
-                    fontFamily = FontFamily.Monospace,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 8.sp
-                )
-            }
-        }
-        DropdownMenu(
-            expanded = expanded,
-            onDismissRequest = onDismissMenu,
-            modifier = Modifier
-                .widthIn(min = 246.dp, max = 300.dp)
-                .heightIn(max = 420.dp)
-                .background(CyberSurface)
-                .border(1.dp, CyberBorder, RoundedCornerShape(12.dp))
-        ) {
-            // Chrome-like quick icon action strip at top of dropdown
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                MenuQuickIconButton(
-                    icon = if (isTorchActive) Icons.Default.FlashOn else Icons.Default.FlashOff,
-                    label = "Свет",
-                    active = isTorchActive,
-                    accent = NeonYellow,
-                    modifier = Modifier.testTag("torch_button")
-                ) {
-                    onToggleTorch()
-                }
-                MenuQuickIconButton(
-                    icon = Icons.Default.FlipCameraAndroid,
-                    label = "Камера",
-                    active = false,
-                    accent = CyberGreen,
-                    modifier = Modifier.testTag("flip_camera_button")
-                ) {
-                    onDismissMenu()
-                    onFlipCamera()
-                }
-                MenuQuickIconButton(
-                    icon = if (isToolsDrawerOpen) Icons.Default.KeyboardArrowUp else Icons.Default.Tune,
-                    label = "Инстр.",
-                    active = isToolsDrawerOpen || activeToolsCount > 0,
-                    accent = CyberGreen,
-                    modifier = Modifier.testTag("tools_drawer_button")
-                ) {
-                    onDismissMenu()
-                    onToggleDrawer()
-                }
-                MenuQuickIconButton(
-                    icon = Icons.Default.Settings,
-                    label = "Опции",
-                    active = false,
-                    accent = NeonCyan,
-                    modifier = Modifier.testTag("top_menu_settings_button")
-                ) {
-                    onDismissMenu()
-                    onOpenSettings()
-                }
-            }
-
-            HorizontalDivider(color = CyberBorder, thickness = 1.dp)
-
-            DropdownMenuItem(
-                text = {
-                    Text(
-                        if (isToolsDrawerOpen) "Свернуть панель 24 узлов" else "Все инструменты (24 узла)",
-                        color = CyberGreen, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 11.sp
-                    )
-                },
-                leadingIcon = { Icon(Icons.Default.Tune, contentDescription = null, tint = CyberGreen, modifier = Modifier.size(18.dp)) },
-                onClick = { onDismissMenu(); onToggleDrawer() }
-            )
-            DropdownMenuItem(
-                text = {
-                    Text(
-                        if (isProPanelExpanded) "Скрыть PRO-панель" else "Открыть PRO-панель",
-                        color = Color.White, fontFamily = FontFamily.Monospace, fontSize = 11.sp
-                    )
-                },
-                leadingIcon = { Icon(Icons.Default.Exposure, contentDescription = null, tint = NeonYellow, modifier = Modifier.size(18.dp)) },
-                onClick = { onDismissMenu(); onToggleProPanel() }
-            )
-            DropdownMenuItem(
-                text = {
-                    Text(
-                        if (isHistogramEnabled) "Гистограмма: Вкл" else "Гистограмма: Выкл",
-                        color = if (isHistogramEnabled) CyberGreen else Color.White,
-                        fontFamily = FontFamily.Monospace, fontSize = 11.sp
-                    )
-                },
-                leadingIcon = { Icon(Icons.Default.BarChart, contentDescription = null, tint = CyberGreen, modifier = Modifier.size(18.dp)) },
-                onClick = { onToggleHistogram() }
-            )
-            DropdownMenuItem(
-                text = {
-                    Text(
-                        if (isZebraEnabled) "Зебра пересветов: Вкл" else "Зебра пересветов: Выкл",
-                        color = if (isZebraEnabled) NeonYellow else Color.White,
-                        fontFamily = FontFamily.Monospace, fontSize = 11.sp
-                    )
-                },
-                leadingIcon = { Icon(Icons.Default.Grain, contentDescription = null, tint = NeonYellow, modifier = Modifier.size(18.dp)) },
-                onClick = { onToggleZebra() }
-            )
-            DropdownMenuItem(
-                text = {
-                    Text(
-                        if (isFocusPeakingEnabled) "Фокус-пикинг: Вкл" else "Фокус-пикинг: Выкл",
-                        color = if (isFocusPeakingEnabled) NeonCyan else Color.White,
-                        fontFamily = FontFamily.Monospace, fontSize = 11.sp
-                    )
-                },
-                leadingIcon = { Icon(Icons.Default.CenterFocusStrong, contentDescription = null, tint = NeonCyan, modifier = Modifier.size(18.dp)) },
-                onClick = { onToggleFocusPeaking() }
-            )
-            DropdownMenuItem(
-                text = {
-                    Text(
-                        if (isGyroEisEnabled) "Стаб. Gyro-EIS: Вкл" else "Стаб. Gyro-EIS: Выкл",
-                        color = if (isGyroEisEnabled) NeonCyan else Color.White,
-                        fontFamily = FontFamily.Monospace, fontSize = 11.sp
-                    )
-                },
-                leadingIcon = { Icon(Icons.Default.VideoStable, contentDescription = null, tint = NeonCyan, modifier = Modifier.size(18.dp)) },
-                onClick = { onToggleGyroEis() }
-            )
-            DropdownMenuItem(
-                text = {
-                    Text(
-                        if (isAudioWatcherActive) "Акустик-сторож: Вкл" else "Акустик-сторож",
-                        color = if (isAudioWatcherActive) NeonYellow else Color.White,
-                        fontFamily = FontFamily.Monospace, fontSize = 11.sp
-                    )
-                },
-                leadingIcon = { Icon(Icons.Default.GraphicEq, contentDescription = null, tint = NeonYellow, modifier = Modifier.size(18.dp)) },
-                onClick = { onDismissMenu(); onToggleAudioWatcher() }
-            )
-            DropdownMenuItem(
-                text = {
-                    Text(
-                        if (isRetroScanning) "Анти-Оптика: Скан..." else "Анти-Оптика (блики)",
-                        color = Color.White, fontFamily = FontFamily.Monospace, fontSize = 11.sp
-                    )
-                },
-                leadingIcon = { Icon(Icons.Default.Flare, contentDescription = null, tint = CyberRed, modifier = Modifier.size(18.dp)) },
-                onClick = { onDismissMenu(); onTriggerRetroScan() }
-            )
-            HorizontalDivider(color = CyberBorder, thickness = 1.dp)
-            DropdownMenuItem(
-                text = { Text("Маска и пиксели (Фото/Видео)", color = NeonCyan, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 11.sp) },
-                leadingIcon = { Icon(Icons.Default.AutoFixHigh, contentDescription = null, tint = NeonCyan, modifier = Modifier.size(18.dp)) },
-                modifier = Modifier.testTag("top_menu_obscura_button"),
-                onClick = { onDismissMenu(); onOpenObscuraPicker() }
-            )
-            DropdownMenuItem(
-                text = { Text("Проверка плат и чипов", color = Color.White, fontFamily = FontFamily.Monospace, fontSize = 11.sp) },
-                leadingIcon = { Icon(Icons.Default.Memory, contentDescription = null, tint = NeonCyan, modifier = Modifier.size(18.dp)) },
-                onClick = { onDismissMenu(); onOpenPcbLab() }
-            )
-            DropdownMenuItem(
-                text = { Text("Самодиагностика", color = Color.White, fontFamily = FontFamily.Monospace, fontSize = 11.sp) },
-                leadingIcon = { Icon(Icons.AutoMirrored.Filled.FactCheck, contentDescription = null, tint = CyberGreen, modifier = Modifier.size(18.dp)) },
-                onClick = { onDismissMenu(); onOpenSelfTest() }
-            )
-            DropdownMenuItem(
-                text = { Text("Маскировка иконки", color = Color.White, fontFamily = FontFamily.Monospace, fontSize = 11.sp) },
-                leadingIcon = { Icon(Icons.Default.VisibilityOff, contentDescription = null, tint = CyberGreen, modifier = Modifier.size(18.dp)) },
-                onClick = { onDismissMenu(); onOpenCamouflage() }
-            )
-            DropdownMenuItem(
-                text = { Text("Стелс-экран", color = NeonCyan, fontFamily = FontFamily.Monospace, fontSize = 11.sp) },
-                leadingIcon = { Icon(Icons.Default.DarkMode, contentDescription = null, tint = NeonCyan, modifier = Modifier.size(18.dp)) },
-                onClick = { onDismissMenu(); onActivateStealth() }
-            )
-            DropdownMenuItem(
-                text = { Text("Вика ИИ и аналитика", color = NeonCyan, fontFamily = FontFamily.Monospace, fontSize = 11.sp) },
-                leadingIcon = { Icon(Icons.Default.Psychology, contentDescription = null, tint = NeonCyan, modifier = Modifier.size(18.dp)) },
-                onClick = { onDismissMenu(); onOpenVikaSheet() }
-            )
-            DropdownMenuItem(
-                text = { Text("Настройки ZVER", color = Color.White, fontFamily = FontFamily.Monospace, fontSize = 11.sp) },
-                leadingIcon = { Icon(Icons.Default.Settings, contentDescription = null, tint = CyberGreen, modifier = Modifier.size(18.dp)) },
-                onClick = { onDismissMenu(); onOpenSettings() }
-            )
-            DropdownMenuItem(
-                text = { Text("Шредер сейфа (Паника)", color = CyberRed, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 11.sp) },
-                leadingIcon = { Icon(Icons.Default.DeleteForever, contentDescription = null, tint = CyberRed, modifier = Modifier.size(18.dp)) },
-                onClick = { onDismissMenu(); onOpenPanicShred() }
-            )
-        }
-    }
-}
-
-@Composable
-private fun MenuQuickIconButton(
-    icon: ImageVector,
-    label: String,
-    active: Boolean,
-    accent: Color,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit
-) {
-    Column(
-        modifier = modifier
-            .defaultMinSize(minWidth = 52.dp, minHeight = 48.dp)
-            .clip(RoundedCornerShape(10.dp))
-            .background(if (active) accent.copy(alpha = 0.22f) else CyberBlack.copy(alpha = 0.6f))
-            .border(1.dp, if (active) accent else CyberBorder, RoundedCornerShape(10.dp))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 6.dp, vertical = 5.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = label,
-            tint = if (active) accent else Color.White,
-            modifier = Modifier.size(18.dp)
-        )
-        Spacer(modifier = Modifier.height(2.dp))
-        Text(
-            text = label,
-            color = if (active) accent else CyberMuted,
-            fontFamily = FontFamily.Monospace,
-            fontWeight = FontWeight.Bold,
-            fontSize = 8.sp,
-            maxLines = 1,
-            softWrap = false
-        )
-    }
-}
-
-@Composable
-private fun CameraToolsDrawer(
-    visible: Boolean,
-    isFocusPeakingEnabled: Boolean,
-    isFalseColorEnabled: Boolean,
-    isDocumentModeActive: Boolean,
-    isDcpDehazeActive: Boolean,
-    isAutoShutterEnabled: Boolean,
-    isFocusBracketingActive: Boolean,
-    timerSeconds: Int,
-    isVoiceControlActive: Boolean,
-    isAssistModeActive: Boolean,
-    isProPanelExpanded: Boolean,
-    isHistogramEnabled: Boolean,
-    isZebraEnabled: Boolean,
-    photoIqProfile: PhotoIqEngine.PhotoIqProfile,
-    multiFrameMode: MultiFrameStacker.StackMode?,
-    showPcbLabDialog: Boolean,
-    isAudioWatcherActive: Boolean,
-    audioThresholdDbfs: Double,
-    isGyroEisEnabled: Boolean,
-    isRetroScanning: Boolean,
-    isTimeLapseRecording: Boolean,
-    timeLapseIntervalMs: Long,
-    onToggleFocusPeaking: () -> Unit,
-    onToggleFalseColor: () -> Unit,
-    onToggleDocumentMode: () -> Unit,
-    onToggleDcpDehaze: () -> Unit,
-    onToggleAutoShutter: () -> Unit,
-    onToggleFocusBracketing: () -> Unit,
-    onCycleTimer: () -> Unit,
-    onToggleVoiceControl: () -> Unit,
-    onActivateStealth: () -> Unit,
-    onOpenCamouflage: () -> Unit,
-    onToggleAssistMode: () -> Unit,
-    onOpenSettings: () -> Unit,
-    onToggleProPanel: () -> Unit,
-    onToggleHistogram: () -> Unit,
-    onToggleZebra: () -> Unit,
-    onCyclePhotoIq: () -> Unit,
-    onCycleMultiFrame: () -> Unit,
-    onOpenPcbLab: () -> Unit,
-    onToggleAudioWatcher: () -> Unit,
-    onToggleGyroEis: () -> Unit,
-    onTriggerRetroScan: () -> Unit,
-    onToggleTimeLapse: () -> Unit,
-    onOpenSelfTest: () -> Unit,
-    onOpenPanicShred: () -> Unit,
-    onCloseDrawer: () -> Unit
-) {
-    AnimatedVisibility(
-        visible = visible,
-        enter = expandVertically(animationSpec = spring(stiffness = Spring.StiffnessMediumLow)) + fadeIn(),
-        exit = shrinkVertically(animationSpec = spring(stiffness = Spring.StiffnessMedium)) + fadeOut()
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 6.dp)
-                .clip(RoundedCornerShape(16.dp))
-                .background(
-                    Brush.verticalGradient(
-                        listOf(CyberSurface.copy(alpha = 0.94f), CyberBlack.copy(alpha = 0.96f))
-                    )
-                )
-                .border(1.dp, CyberGreen.copy(alpha = 0.35f), RoundedCornerShape(16.dp))
-                .padding(10.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 285.dp)
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    DrawerTileButton(
-                        icon = Icons.Default.CenterFocusStrong,
-                        label = "Фокус\nпикинг",
-                        active = isFocusPeakingEnabled,
-                        accent = NeonCyan,
-                        modifier = Modifier.weight(1f),
-                        onClick = onToggleFocusPeaking
-                    )
-                    DrawerTileButton(
-                        icon = Icons.Default.Exposure,
-                        label = "Карта\nсвета",
-                        active = isFalseColorEnabled,
-                        accent = NeonYellow,
-                        modifier = Modifier.weight(1f),
-                        onClick = onToggleFalseColor
-                    )
-                    DrawerTileButton(
-                        icon = Icons.Default.CropFree,
-                        label = "Уровень\nлиста",
-                        active = isDocumentModeActive,
-                        accent = CyberGreen,
-                        modifier = Modifier.weight(1f),
-                        onClick = onToggleDocumentMode
-                    )
-                    DrawerTileButton(
-                        icon = Icons.Default.AutoFixHigh,
-                        label = "Анти\nтуман",
-                        active = isDcpDehazeActive,
-                        accent = CyberGreen,
-                        modifier = Modifier.weight(1f),
-                        onClick = onToggleDcpDehaze
-                    )
-                }
-
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    DrawerTileButton(
-                        icon = Icons.Default.ShutterSpeed,
-                        label = "Авто\nспуск",
-                        active = isAutoShutterEnabled,
-                        accent = CyberGreen,
-                        modifier = Modifier.weight(1f),
-                        onClick = onToggleAutoShutter
-                    )
-                    DrawerTileButton(
-                        icon = Icons.Default.BurstMode,
-                        label = "Серия\nфокуса",
-                        active = isFocusBracketingActive,
-                        accent = NeonCyan,
-                        modifier = Modifier.weight(1f),
-                        onClick = onToggleFocusBracketing
-                    )
-                    DrawerTileButton(
-                        icon = Icons.Default.Timer,
-                        label = if (timerSeconds == 0) "Таймер" else "Таймер\n${timerSeconds} сек",
-                        active = timerSeconds > 0,
-                        accent = NeonYellow,
-                        modifier = Modifier.weight(1f),
-                        onClick = onCycleTimer
-                    )
-                    DrawerTileButton(
-                        icon = Icons.Default.Mic,
-                        label = "Голос\nкоманд",
-                        active = isVoiceControlActive,
-                        accent = NeonCyan,
-                        modifier = Modifier.weight(1f),
-                        onClick = onToggleVoiceControl
-                    )
-                }
-
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    DrawerTileButton(
-                        icon = Icons.Default.DarkMode,
-                        label = "Стелс\nэкран",
-                        active = false,
-                        accent = NeonCyan,
-                        modifier = Modifier.weight(1f).testTag("stealth_button"),
-                        onClick = onActivateStealth
-                    )
-                    DrawerTileButton(
-                        icon = Icons.Default.VisibilityOff,
-                        label = "Маска\nиконки",
-                        active = false,
-                        accent = CyberGreen,
-                        modifier = Modifier.weight(1f).testTag("camouflage_button"),
-                        onClick = onOpenCamouflage
-                    )
-                    DrawerTileButton(
-                        icon = Icons.Default.Shield,
-                        label = "Щит AI\nрежим",
-                        active = isAssistModeActive,
-                        accent = CyberRed,
-                        modifier = Modifier.weight(1f).testTag("assist_toggle_button"),
-                        onClick = onToggleAssistMode
-                    )
-                    DrawerTileButton(
-                        icon = Icons.Default.Settings,
-                        label = "Центр\nопций",
-                        active = false,
-                        accent = CyberGreen,
-                        modifier = Modifier.weight(1f).testTag("settings_button"),
-                        onClick = onOpenSettings
-                    )
-                }
-
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    DrawerTileButton(
-                        icon = Icons.Default.Tune,
-                        label = "PRO\nпанель",
-                        active = isProPanelExpanded,
-                        accent = NeonYellow,
-                        modifier = Modifier.weight(1f).testTag("drawer_pro_toggle"),
-                        onClick = onToggleProPanel
-                    )
-                    DrawerTileButton(
-                        icon = Icons.Default.BarChart,
-                        label = "Гисто\nграмма",
-                        active = isHistogramEnabled,
-                        accent = CyberGreen,
-                        modifier = Modifier.weight(1f).testTag("drawer_histogram_toggle"),
-                        onClick = onToggleHistogram
-                    )
-                    DrawerTileButton(
-                        icon = Icons.Default.Grain,
-                        label = "Зебра\nсвета",
-                        active = isZebraEnabled,
-                        accent = NeonYellow,
-                        modifier = Modifier.weight(1f).testTag("drawer_zebra_toggle"),
-                        onClick = onToggleZebra
-                    )
-                    DrawerTileButton(
-                        icon = Icons.Default.AutoAwesome,
-                        label = "Качество\n${photoIqProfile.badgeRu}",
-                        active = photoIqProfile != PhotoIqEngine.PhotoIqProfile.OFF,
-                        accent = NeonCyan,
-                        modifier = Modifier.weight(1f).testTag("drawer_iq_cycle"),
-                        onClick = onCyclePhotoIq
-                    )
-                }
-
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    DrawerTileButton(
-                        icon = Icons.Default.FilterHdr,
-                        label = "Стекинг\n${multiFrameMode?.badgeRu ?: "Выкл"}",
-                        active = multiFrameMode != null,
-                        accent = NeonCyan,
-                        modifier = Modifier.weight(1f).testTag("drawer_stack_cycle"),
-                        onClick = onCycleMultiFrame
-                    )
-                    DrawerTileButton(
-                        icon = Icons.Default.Memory,
-                        label = "Плата\nPCB",
-                        active = showPcbLabDialog,
-                        accent = NeonCyan,
-                        modifier = Modifier.weight(1f).testTag("drawer_pcb_lab"),
-                        onClick = onOpenPcbLab
-                    )
-                    DrawerTileButton(
-                        icon = Icons.Default.GraphicEq,
-                        label = if (isAudioWatcherActive) "Акустик\n${audioThresholdDbfs.toInt()} дБ" else "Акуст.\nсторож",
-                        active = isAudioWatcherActive,
-                        accent = NeonYellow,
-                        modifier = Modifier.weight(1f).testTag("drawer_audio_watcher"),
-                        onClick = onToggleAudioWatcher
-                    )
-                    DrawerTileButton(
-                        icon = Icons.Default.DeleteForever,
-                        label = "Шредер\nсейфа",
-                        active = false,
-                        accent = CyberRed,
-                        modifier = Modifier.weight(1f).testTag("panic_shred_button"),
-                        onClick = onOpenPanicShred
-                    )
-                }
-
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    val intervalLabel = if (timeLapseIntervalMs < 1000L) "${timeLapseIntervalMs}мс" else "${timeLapseIntervalMs / 1000L}с"
-                    DrawerTileButton(
-                        icon = Icons.Default.VideoStable,
-                        label = "Стаб.\nВидео",
-                        active = isGyroEisEnabled,
-                        accent = NeonCyan,
-                        modifier = Modifier.weight(1f).testTag("drawer_eis_toggle"),
-                        onClick = onToggleGyroEis
-                    )
-                    DrawerTileButton(
-                        icon = Icons.Default.Flare,
-                        label = if (isRetroScanning) "Скан...\nОптика" else "Анти\nОптика",
-                        active = isRetroScanning,
-                        accent = CyberRed,
-                        modifier = Modifier.weight(1f).testTag("drawer_retro_scan_btn"),
-                        onClick = onTriggerRetroScan
-                    )
-                    DrawerTileButton(
-                        icon = Icons.Default.Timelapse,
-                        label = if (isTimeLapseRecording) "Стоп\nТаймлапс" else "Таймлапс\n$intervalLabel",
-                        active = isTimeLapseRecording,
-                        accent = NeonYellow,
-                        modifier = Modifier.weight(1f).testTag("drawer_timelapse_toggle"),
-                        onClick = onToggleTimeLapse
-                    )
-                    DrawerTileButton(
-                        icon = Icons.AutoMirrored.Filled.FactCheck,
-                        label = "Само-\nтест",
-                        active = false,
-                        accent = CyberGreen,
-                        modifier = Modifier.weight(1f).testTag("drawer_selftest_btn"),
-                        onClick = onOpenSelfTest
-                    )
-                }
-            }
-
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .defaultMinSize(minHeight = 48.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .clickable(onClick = onCloseDrawer)
-                    .padding(vertical = 6.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = "▲ Свернуть панель",
-                    color = CyberMuted,
-                    fontFamily = FontFamily.Monospace,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 10.sp
-                )
-            }
-        }
-    }
-}
 
 @Composable
 private fun ColumnScope.RecordingAndStatusBanner(

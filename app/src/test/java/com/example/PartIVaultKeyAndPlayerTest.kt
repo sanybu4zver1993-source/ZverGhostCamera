@@ -11,6 +11,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.dp
 import androidx.media3.datasource.DataSpec
@@ -357,14 +358,14 @@ class PartIVaultKeyAndPlayerTest {
         composeTestRule.onNodeWithText("📸 ${oldPhoto.name}").performClick()
         composeTestRule.waitUntil(timeoutMillis = 5_000L) {
             runCatching {
-                composeTestRule.onNodeWithTag("vault_legacy_pin_probe_btn").assertIsDisplayed()
+                composeTestRule.onNodeWithTag("vault_legacy_pin_probe_btn").performScrollTo().assertIsDisplayed()
                 true
             }.getOrDefault(false)
         }
 
-        composeTestRule.onNodeWithTag("vault_legacy_pin_probe_btn").assertHeightIsAtLeast(48.dp)
-        composeTestRule.onNodeWithTag("vault_legacy_pin_input").performTextInput("1111")
-        composeTestRule.onNodeWithTag("vault_legacy_pin_probe_btn").performClick()
+        composeTestRule.onNodeWithTag("vault_legacy_pin_probe_btn").performScrollTo().assertHeightIsAtLeast(48.dp)
+        composeTestRule.onNodeWithTag("vault_legacy_pin_input").performScrollTo().performTextInput("1111")
+        composeTestRule.onNodeWithTag("vault_legacy_pin_probe_btn").performScrollTo().performClick()
 
         // Probing unlocks Epoch 1 key in RAM and immediately opens the photo ("Расшифрованное фото")
         composeTestRule.waitUntil(timeoutMillis = 5_000L) {

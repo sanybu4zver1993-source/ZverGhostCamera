@@ -34,6 +34,7 @@ import androidx.core.content.FileProvider
 import com.example.crypto.GhostCryptoVault
 import com.example.crypto.MonoVaultEngine
 import com.example.crypto.StorageBudget
+import com.example.crypto.VaultCleanExporter
 import com.example.crypto.VaultIndexEngine
 import com.example.crypto.VaultMigrator
 import com.example.security.ZverPrefs
@@ -239,7 +240,7 @@ internal fun ColumnScope.VaultMonolithTabContent(
                                     state.decryptedRawBytes = bytes
                                     state.selectedMonoSigValid = sigOk
                                     state.decryptedBitmap = withContext(Dispatchers.Default) {
-                                        BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                                        decodePreviewBitmap(bytes, maxDim = 2048)
                                     }
                                     state.statusMessage = if (sigOk) {
                                         "МОНОЛИТ: ПОДПИСЬ ECDSA ПОДТВЕРЖДЕНА"
@@ -333,7 +334,7 @@ internal fun ColumnScope.VaultRamTabContent(
                                         }
                                     } else {
                                         state.decryptedBitmap = withContext(Dispatchers.Default) {
-                                            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                                            decodePreviewBitmap(bytes, maxDim = 2048)
                                         }
                                     }
                                 } catch (e: Exception) {
@@ -405,6 +406,70 @@ internal fun ColumnScope.VaultDiskTabContent(
             fontFamily = FontFamily.Monospace,
             fontSize = 9.5.sp
         )
+    }
+
+    if (state.visibleGalleryMirrorsCount > 0) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(bottom = 6.dp)
+                .testTag("vault_gallery_mirrors_bar"),
+            color = VaultTheme.Amber.copy(alpha = 0.12f),
+            shape = RoundedCornerShape(8.dp),
+            border = androidx.compose.foundation.BorderStroke(1.dp, VaultTheme.Amber.copy(alpha = 0.55f))
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 10.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Visibility,
+                        contentDescription = "Видно в галерее",
+                        tint = VaultTheme.Amber,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "В галерее (Fossify): ${state.visibleGalleryMirrorsCount}",
+                        color = VaultTheme.Amber,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 10.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                TextButton(
+                    onClick = {
+                        scope.launch {
+                            val removed = withContext(Dispatchers.IO) {
+                                VaultCleanExporter.purgeExportedGalleryCopies(context)
+                            }
+                            state.refreshGalleryMirrors(context)
+                            state.statusMessage = "🙈 СКРЫТО ИЗ ГАЛЕРЕИ ($removed КОП.) • ОРИГИНАЛЫ В СЕЙФЕ"
+                        }
+                    },
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("vault_hide_all_gallery_btn")
+                ) {
+                    Text(
+                        text = "СКРЫТЬ ВСЕ",
+                        color = VaultTheme.Amber,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 10.sp
+                    )
+                }
+            }
+        }
     }
 
     if ((bd?.migratableCount ?: 0) > 0) {

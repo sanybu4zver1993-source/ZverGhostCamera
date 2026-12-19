@@ -35,6 +35,7 @@ import com.example.audio.OfflineVoiceChanger
 import com.example.camera.ExifStripper
 import com.example.camera.Mp4Sanitizer
 import com.example.crypto.GhostCryptoVault
+import com.example.crypto.VaultCleanExporter
 import com.example.crypto.VaultIndexEngine
 import com.example.security.ZverPrefs
 import kotlinx.coroutines.CoroutineScope
@@ -128,19 +129,24 @@ private fun VaultViewerToolbar(
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(
-            text = "← НАЗАД",
-            color = VaultTheme.Green,
-            fontFamily = FontFamily.Monospace,
-            fontWeight = FontWeight.Bold,
-            fontSize = 11.sp,
+        Box(
+            contentAlignment = Alignment.Center,
             modifier = Modifier
+                .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                 .clip(RoundedCornerShape(6.dp))
                 .background(VaultTheme.Surface)
                 .border(1.dp, VaultTheme.Border, RoundedCornerShape(6.dp))
                 .clickable { state.clearSelectionAndPreview() }
-                .padding(horizontal = 8.dp, vertical = 6.dp)
-        )
+                .padding(horizontal = 10.dp, vertical = 6.dp)
+        ) {
+            Text(
+                text = "← НАЗАД",
+                color = VaultTheme.Green,
+                fontFamily = FontFamily.Monospace,
+                fontWeight = FontWeight.Bold,
+                fontSize = 11.sp
+            )
+        }
 
         val isSelectedDiskVideo = state.selectedFile != null && GhostCryptoVault.isVideoFile(state.selectedFile!!)
         val isSelectedQuarantinedVideo = (state.selectedFile != null && GhostCryptoVault.isQuarantinedVideoFile(state.selectedFile!!)) ||
@@ -168,8 +174,8 @@ private fun VaultViewerToolbar(
                 },
                 colors = ButtonDefaults.buttonColors(containerColor = VaultTheme.Cyan.copy(alpha = 0.2f)),
                 shape = RoundedCornerShape(6.dp),
-                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                modifier = Modifier.testTag("vault_open_obscura")
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                modifier = Modifier.heightIn(min = 48.dp).testTag("vault_open_obscura")
             ) {
                 Icon(Icons.Default.Face, contentDescription = "Маска", modifier = Modifier.size(14.dp), tint = VaultTheme.Cyan)
                 Spacer(modifier = Modifier.width(4.dp))
@@ -182,8 +188,8 @@ private fun VaultViewerToolbar(
                 onClick = { state.showPhotoEditor = true },
                 colors = ButtonDefaults.buttonColors(containerColor = VaultTheme.Amber.copy(alpha = 0.2f)),
                 shape = RoundedCornerShape(6.dp),
-                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                modifier = Modifier.testTag("vault_open_editor")
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                modifier = Modifier.heightIn(min = 48.dp).testTag("vault_open_editor")
             ) {
                 Icon(Icons.Default.Tune, contentDescription = "Редактор", modifier = Modifier.size(14.dp), tint = VaultTheme.Amber)
                 Spacer(modifier = Modifier.width(4.dp))
@@ -194,8 +200,8 @@ private fun VaultViewerToolbar(
                 onClick = { state.showPcbLab = true },
                 colors = ButtonDefaults.buttonColors(containerColor = VaultTheme.Cyan.copy(alpha = 0.16f)),
                 shape = RoundedCornerShape(6.dp),
-                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                modifier = Modifier.testTag("vault_open_pcb_lab")
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                modifier = Modifier.heightIn(min = 48.dp).testTag("vault_open_pcb_lab")
             ) {
                 Icon(Icons.Default.Memory, contentDescription = "Плата", modifier = Modifier.size(14.dp), tint = VaultTheme.Cyan)
                 Spacer(modifier = Modifier.width(4.dp))
@@ -206,8 +212,8 @@ private fun VaultViewerToolbar(
                 onClick = { state.showStegoDialog = true },
                 colors = ButtonDefaults.buttonColors(containerColor = VaultTheme.Amber.copy(alpha = 0.18f)),
                 shape = RoundedCornerShape(6.dp),
-                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                modifier = Modifier.testTag("vault_open_stego")
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                modifier = Modifier.heightIn(min = 48.dp).testTag("vault_open_stego")
             ) {
                 Icon(Icons.Default.EnhancedEncryption, contentDescription = "Скрытие в картинке", modifier = Modifier.size(14.dp), tint = VaultTheme.Amber)
                 Spacer(modifier = Modifier.width(4.dp))
@@ -238,8 +244,8 @@ private fun VaultViewerToolbar(
                 },
                 colors = ButtonDefaults.buttonColors(containerColor = VaultTheme.Green.copy(alpha = 0.18f)),
                 shape = RoundedCornerShape(6.dp),
-                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                modifier = Modifier.testTag("vault_open_vika_ai")
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                modifier = Modifier.heightIn(min = 48.dp).testTag("vault_open_vika_ai")
             ) {
                 Icon(Icons.Default.Psychology, contentDescription = "Вика ИИ", modifier = Modifier.size(14.dp), tint = VaultTheme.Green)
                 Spacer(modifier = Modifier.width(4.dp))
@@ -252,8 +258,8 @@ private fun VaultViewerToolbar(
                 onClick = { state.showMetaTtlDialog = true },
                 colors = ButtonDefaults.buttonColors(containerColor = VaultTheme.Amber.copy(alpha = 0.18f)),
                 shape = RoundedCornerShape(6.dp),
-                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                modifier = Modifier.testTag("vault_meta_ttl_btn")
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                modifier = Modifier.heightIn(min = 48.dp).testTag("vault_meta_ttl_btn")
             ) {
                 Icon(Icons.AutoMirrored.Filled.Label, contentDescription = "Теги и таймер", modifier = Modifier.size(14.dp), tint = VaultTheme.Amber)
                 Spacer(modifier = Modifier.width(4.dp))
@@ -274,8 +280,8 @@ private fun VaultViewerToolbar(
             },
             colors = ButtonDefaults.buttonColors(containerColor = VaultTheme.Surface),
             shape = RoundedCornerShape(6.dp),
-            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-            modifier = Modifier.testTag("vault_audit_btn")
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+            modifier = Modifier.heightIn(min = 48.dp).testTag("vault_audit_btn")
         ) {
             Icon(Icons.Default.VerifiedUser, contentDescription = "Проверка чистоты", modifier = Modifier.size(14.dp), tint = VaultTheme.Green)
             Spacer(modifier = Modifier.width(4.dp))
@@ -329,32 +335,77 @@ private fun VaultViewerToolbar(
             },
             colors = ButtonDefaults.buttonColors(containerColor = VaultTheme.Border),
             shape = RoundedCornerShape(6.dp),
-            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+            modifier = Modifier.heightIn(min = 48.dp)
         ) {
             Icon(Icons.Default.Share, contentDescription = "Поделиться", modifier = Modifier.size(14.dp), tint = VaultTheme.Green)
             Spacer(modifier = Modifier.width(4.dp))
             Text("ОТПРАВИТЬ", fontFamily = FontFamily.Monospace, fontSize = 10.sp, color = VaultTheme.Green)
         }
 
-        // Gallery Export requires explicit warning confirmation before writing outside encrypted vault
+        // Reversible Gallery Visibility Mode for Fossify Gallery ("Васиха") / System Photo Picker
+        val isVisibleInGallery = state.isCurrentItemVisibleInGallery()
+        val activeMirrorKey = state.currentGalleryMirrorKey()
         Button(
             onClick = {
-                if (isSelectedQuarantinedVideo) {
-                    state.statusMessage = "⛔ В ГАЛЕРЕЮ ЗАПРЕЩЕНО: MP4 НЕ ПРОШЁЛ ОЧИСТКУ"
-                } else {
-                    state.pendingGalleryExportConfirm = true
+                when {
+                    isSelectedQuarantinedVideo -> {
+                        state.statusMessage = "⛔ В ГАЛЕРЕЮ ЗАПРЕЩЕНО: MP4 НЕ ПРОШЁЛ ОЧИСТКУ"
+                    }
+                    isVisibleInGallery && activeMirrorKey != null -> {
+                        scope.launch {
+                            withContext(Dispatchers.IO) {
+                                VaultCleanExporter.hideFromGalleryReversible(context, activeMirrorKey)
+                            }
+                            state.refreshGalleryMirrors(context)
+                            state.statusMessage = "🙈 СКРЫТО ИЗ ГАЛЕРЕИ / FOSSIFY (В СЕЙФЕ ОСТАЛОСЬ)"
+                        }
+                    }
+                    else -> {
+                        state.pendingGalleryExportConfirm = true
+                    }
                 }
             },
             colors = ButtonDefaults.buttonColors(
-                containerColor = if (isSelectedQuarantinedVideo) VaultTheme.Red.copy(alpha = 0.25f) else VaultTheme.Cyan.copy(alpha = 0.2f)
+                containerColor = when {
+                    isSelectedQuarantinedVideo -> VaultTheme.Red.copy(alpha = 0.25f)
+                    isVisibleInGallery -> VaultTheme.Amber.copy(alpha = 0.24f)
+                    else -> VaultTheme.Cyan.copy(alpha = 0.2f)
+                }
             ),
             shape = RoundedCornerShape(6.dp),
-            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-            modifier = Modifier.testTag("vault_export_gallery_btn")
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+            modifier = Modifier.heightIn(min = 48.dp).testTag("vault_export_gallery_btn")
         ) {
-            Icon(Icons.Default.PhotoLibrary, contentDescription = "Выгрузить в галерею", modifier = Modifier.size(14.dp), tint = if (isSelectedQuarantinedVideo) VaultTheme.Red else VaultTheme.Cyan)
+            Icon(
+                imageVector = when {
+                    isSelectedQuarantinedVideo -> Icons.Default.Block
+                    isVisibleInGallery -> Icons.Default.VisibilityOff
+                    else -> Icons.Default.PhotoLibrary
+                },
+                contentDescription = if (isVisibleInGallery) "Скрыть из галереи" else "Показать в галерее",
+                modifier = Modifier.size(14.dp),
+                tint = when {
+                    isSelectedQuarantinedVideo -> VaultTheme.Red
+                    isVisibleInGallery -> VaultTheme.Amber
+                    else -> VaultTheme.Cyan
+                }
+            )
             Spacer(modifier = Modifier.width(4.dp))
-            Text(if (isSelectedQuarantinedVideo) "КАРАНТИН" else "В ГАЛЕРЕЮ", fontFamily = FontFamily.Monospace, fontSize = 10.sp, color = if (isSelectedQuarantinedVideo) VaultTheme.Red else VaultTheme.Cyan)
+            Text(
+                text = when {
+                    isSelectedQuarantinedVideo -> "КАРАНТИН"
+                    isVisibleInGallery -> "СКРЫТЬ"
+                    else -> "В ГАЛЕРЕЮ"
+                },
+                fontFamily = FontFamily.Monospace,
+                fontSize = 10.sp,
+                color = when {
+                    isSelectedQuarantinedVideo -> VaultTheme.Red
+                    isVisibleInGallery -> VaultTheme.Amber
+                    else -> VaultTheme.Cyan
+                }
+            )
         }
 
         if (state.selectedMonoId != null && state.decryptedRawBytes != null) {
@@ -379,8 +430,8 @@ private fun VaultViewerToolbar(
                 },
                 colors = ButtonDefaults.buttonColors(containerColor = VaultTheme.Amber.copy(alpha = 0.22f)),
                 shape = RoundedCornerShape(6.dp),
-                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                modifier = Modifier.testTag("vault_mono_restore_btn")
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                modifier = Modifier.heightIn(min = 48.dp).testTag("vault_mono_restore_btn")
             ) {
                 Icon(Icons.Default.Restore, contentDescription = "В .GCF", modifier = Modifier.size(14.dp), tint = VaultTheme.Amber)
                 Spacer(modifier = Modifier.width(4.dp))
@@ -393,8 +444,8 @@ private fun VaultViewerToolbar(
                 onClick = { state.pendingSingleShred = true },
                 colors = ButtonDefaults.buttonColors(containerColor = VaultTheme.Red),
                 shape = RoundedCornerShape(6.dp),
-                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                modifier = Modifier.testTag("vault_shred_single_btn")
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                modifier = Modifier.heightIn(min = 48.dp).testTag("vault_shred_single_btn")
             ) {
                 Icon(Icons.Default.DeleteForever, contentDescription = "Стереть", modifier = Modifier.size(14.dp), tint = Color.White)
                 Spacer(modifier = Modifier.width(4.dp))

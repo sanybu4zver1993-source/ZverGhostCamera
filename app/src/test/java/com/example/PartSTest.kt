@@ -305,8 +305,9 @@ class PartSTest {
     }
 
     @Test
-    fun ghostSettingsAndCameraHudCardsHave48dpTouchTargetsAndReasoningDropdown() {
-        // 1. GhostSettingsDialog AI_VIKA reasoning dropdown
+    fun ghostSettingsAndCameraHudCardsHave48dpTouchTargetsAndReasoningSummary() {
+        // GhostSettingsDialog AI_VIKA tab shows read-only reasoning summary + Open Vika AI CTA
+        ByokManager.selectReasoningLevel(ApplicationProvider.getApplicationContext(), ReasoningLevel.MEDIUM)
         composeRule.setContent {
             GhostSettingsDialog(
                 onDismiss = {},
@@ -317,15 +318,13 @@ class PartSTest {
 
         composeRule.onNodeWithText("🧠 Нейросеть (Вика)").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("settings_reasoning_dropdown_btn")
+        composeRule.onNodeWithTag("settings_ai_summary_card").assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_reasoning_dropdown_btn").assertDoesNotExist()
+        composeRule.onNodeWithText(ReasoningLevel.MEDIUM.titleRu).assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_open_vika_ai_btn")
             .performScrollTo()
             .assertIsDisplayed()
             .assertHeightIsAtLeast(48.dp)
-            .performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("vika_reasoning_option_medium").assertIsDisplayed().performClick()
-        composeRule.waitForIdle()
-        assertEquals(ReasoningLevel.MEDIUM, ByokManager.reasoningLevelFlow.value)
     }
 
     @Test
