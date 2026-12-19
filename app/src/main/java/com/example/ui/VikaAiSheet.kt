@@ -12,6 +12,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -31,7 +32,10 @@ import androidx.compose.ui.window.DialogProperties
 import com.example.assist.AiProvider
 import com.example.assist.ByokManager
 import com.example.assist.GeminiByokClient
+import com.example.assist.LlmFailureException
 import com.example.assist.MultiProviderAiClient
+import com.example.assist.TransportRoutePolicy
+import com.example.assist.TransportShieldGuard
 import com.example.assist.VikaRolePreset
 import com.example.camera.CaptureManager
 import com.example.camera.ExifStripper
@@ -94,6 +98,10 @@ fun VikaAiSheet(
     val httpLogs by ByokManager.httpLogsFlow.collectAsState()
     val transportConfig by ByokManager.transportConfigFlow.collectAsState()
     val contextMemoryEnabled by ByokManager.contextMemoryEnabledFlow.collectAsState()
+    val keyPoolSummaries by ByokManager.keyPoolSummariesFlow.collectAsState()
+    val providerRoutePolicies by ByokManager.providerRoutePoliciesFlow.collectAsState()
+    val cascadeConfig by ByokManager.cascadeConfigFlow.collectAsState()
+    var showEngineSheet by remember { mutableStateOf(false) }
 
     val safeExternalBitmap = externalBitmap?.takeIf { !it.isRecycled }
     val hasMediaSource = safeExternalBitmap != null || externalVideoFile != null ||
@@ -395,11 +403,14 @@ fun VikaAiSheet(
 
                 val currentProvider = activeProvider
                 val currentModel = selectedModel
-                val currentEndpoint = providerEndpoint
-                val keyChars = withContext(Dispatchers.IO) { ByokManager.decryptKey(context, currentProvider) }
+                val hasAnyCascadeKey = withContext(Dispatchers.IO) {
+                    val primaryHas = ByokManager.getKeyPoolEntries(context, currentProvider).any { it.enabled && it.secret.isNotBlank() }
+                    if (primaryHas) true
+                    else cascadeConfig.enabled && cascadeConfig.allowCrossProviderFallback &&
+                        ByokManager.getConfiguredProviders(context).isNotEmpty()
+                }
                 val online = withContext(Dispatchers.IO) { GeminiByokClient.isNetworkOnline(context) }
-                if (keyChars == null || keyChars.isEmpty() || !online) {
-                    keyChars?.let { Arrays.fill(it, '0') }
+                if (!hasAnyCascadeKey || !online) {
                     val why = if (!online) "нет сети" else "ключ для ${currentProvider.shortBadge} не задан"
                     runOfflineSymbiosisFallback(
                         userTask = userTask,
@@ -654,57 +665,70 @@ fun VikaAiSheet(
                             .map { it.userTask to it.replyText }
                     } else emptyList()
 
-                    val res = MultiProviderAiClient.generateContent(
-                        provider = currentProvider,
-                        apiKeyChars = keyChars,
-                        modelId = currentModel,
+                    val res = MultiProviderAiClient.generateWithCascade(
+                        context = context,
+                        primaryProvider = currentProvider,
+                        primaryModelId = currentModel,
                         systemPrompt = systemOverride ?: customPrompt,
                         userPrompt = fullTask,
                         imageBytes = imageBytes,
                         imageMimeType = mimeType,
                         extraImages = extraCrops,
-                        endpointOrAccountId = currentEndpoint,
                         transportConfig = transportConfig,
                         historyTurns = turnsHistory,
-                        reasoningLevel = reasoningLevel
+                        reasoningLevel = reasoningLevel,
+                        cascadeConfig = cascadeConfig
                     )
 
-                    res.onSuccess { ok ->
+                    res.onSuccess { cascadeOk ->
+                        val ok = cascadeOk.response
                         lastCloudErrorBanner = null
+                        val fbMark = if (cascadeOk.usedFallbackProvider) " (резерв)" else ""
+                        val triesMark = if (cascadeOk.attemptsUsed > 1) " • #${cascadeOk.attemptsUsed}" else ""
                         ByokManager.addChatEntry(
                             ByokManager.AiChatEntry(
-                                modelId = "${currentProvider.shortBadge}: ${ok.modelId}",
+                                modelId = "${cascadeOk.provider.shortBadge}: ${ok.modelId}",
                                 userTask = "$userTask$labelSuffix",
                                 replyText = ok.text,
                                 hadImage = imageBytes != null,
                                 latencyMs = ok.latencyMs,
                                 totalTokens = ok.totalTokens,
                                 isError = false,
-                                engineBadge = "$engineBadge • ${currentProvider.shortBadge} • ${transportConfig.describeShort()}"
+                                engineBadge = "$engineBadge • ${cascadeOk.provider.shortBadge}$fbMark • ${cascadeOk.keyLabel} • ${cascadeOk.routeBadgeRu}$triesMark"
                             )
                         )
                     }.onFailure { err ->
+                        val typed = (err as? LlmFailureException)?.failure
                         val rawMsg = err.message.orEmpty()
-                        val readableErr = formatCloudErrorForUserRu(
-                            rawMessage = rawMsg,
-                            modelId = currentModel,
-                            transportConfig = transportConfig,
-                            provider = currentProvider
-                        )
+                        val readableErr = if (typed?.isTransportBlocked == true) {
+                            "🛡️ ${typed.messageRu}"
+                        } else {
+                            formatCloudErrorForUserRu(
+                                rawMessage = rawMsg,
+                                modelId = currentModel,
+                                transportConfig = transportConfig,
+                                provider = typed?.provider ?: currentProvider
+                            )
+                        }
                         lastCloudErrorBanner = readableErr
                         ByokManager.addChatEntry(
                             ByokManager.AiChatEntry(
-                                modelId = "${currentProvider.shortBadge}: $currentModel",
+                                modelId = "${(typed?.provider ?: currentProvider).shortBadge}: $currentModel",
                                 userTask = "$userTask$labelSuffix",
                                 replyText = readableErr,
                                 hadImage = imageBytes != null,
                                 latencyMs = 0L,
                                 totalTokens = 0,
                                 isError = true,
-                                engineBadge = "⚠️ ОШИБКА ${currentProvider.shortBadge.uppercase()}"
+                                engineBadge = if (typed?.isTransportBlocked == true) {
+                                    "🛡️ БЛОК ЩИТА СВЯЗИ"
+                                } else {
+                                    "⚠️ ОШИБКА ${(typed?.provider ?: currentProvider).shortBadge.uppercase()}"
+                                }
                             )
                         )
-                        if (GeminiByokClient.isQuotaOrNetworkFailure(rawMsg)) {
+                        // Fail-closed: NEVER substitute a blocked transport shield error with a different fallback
+                        if (typed?.isTransportBlocked != true && GeminiByokClient.isQuotaOrNetworkFailure(rawMsg)) {
                             runOfflineSymbiosisFallback(
                                 userTask = userTask,
                                 fallbackReason = "Облако не ответило (${rawMsg.take(60)})",
@@ -734,8 +758,6 @@ fun VikaAiSheet(
                         )
                     )
                     refreshTelemetryAsync()
-                } finally {
-                    Arrays.fill(keyChars, '0')
                 }
             } finally {
                 allBuffers.forEach { Arrays.fill(it, 0.toByte()) }
@@ -873,7 +895,22 @@ fun VikaAiSheet(
                         )
                     }
 
-                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                        IconButton(
+                            onClick = { showEngineSheet = true },
+                            modifier = Modifier.size(48.dp).testTag("vika_open_engine_sheet_btn")
+                        ) {
+                            val activeRoute = providerRoutePolicies[activeProvider] ?: TransportRoutePolicy.INHERIT_GLOBAL
+                            Icon(
+                                imageVector = Icons.Default.Shield,
+                                contentDescription = "Движок, пул ключей и щит связи",
+                                tint = when (activeRoute) {
+                                    TransportRoutePolicy.TOR_ONLY_FAIL_CLOSED -> CyberGreen
+                                    TransportRoutePolicy.VPN_OR_TOR_ONLY -> CyberCyan
+                                    else -> CyberAmber
+                                }
+                            )
+                        }
                         if (chatFeed.isNotEmpty()) {
                             IconButton(
                                 onClick = {
@@ -1081,6 +1118,24 @@ fun VikaAiSheet(
                 }
             }
         }
+    }
+
+    if (showEngineSheet) {
+        VikaEngineSheet(
+            context = context,
+            activeProvider = activeProvider,
+            configuredProviders = configuredProviders,
+            keyPool = keyPoolSummaries,
+            providerRoutePolicies = providerRoutePolicies,
+            cascadeConfig = cascadeConfig,
+            transportConfig = transportConfig,
+            onSelectProvider = { p ->
+                ByokManager.selectProvider(context, p)
+                onStatusMessage("ПРОВАЙДЕР: ${p.displayName}")
+            },
+            onStatusMessage = onStatusMessage,
+            onDismiss = { showEngineSheet = false }
+        )
     }
 }
 

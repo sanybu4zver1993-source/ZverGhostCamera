@@ -13,6 +13,9 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -30,6 +33,7 @@ import com.example.assist.AiProviderCatalog
 import com.example.assist.ByokManager
 import com.example.assist.ReasoningLevel
 import com.example.assist.VikaRolePreset
+import com.example.assist.VisionSupport
 
 private val CtrlCard = Color(0xFF10171E)
 private val CtrlBorder = Color(0xFF20303D)
@@ -239,9 +243,17 @@ internal fun ModelTriangleDropdown(
     onSelectModel: (String) -> Unit
 ) {
     var expanded by remember { mutableStateOf(false) }
+    var searchQuery by remember(activeProvider, expanded) { mutableStateOf("") }
     val mergedModels = remember(activeProvider, discoveredModels) {
         val curated = AiProviderCatalog.curatedModelsFor(activeProvider)
         if (discoveredModels.isEmpty()) curated else (discoveredModels + curated).distinctBy { it.id }
+    }
+    val visibleModels = remember(mergedModels, searchQuery) {
+        val q = searchQuery.trim().lowercase()
+        if (q.isEmpty()) mergedModels
+        else mergedModels.filter { m ->
+            m.id.lowercase().contains(q) || m.displayName.lowercase().contains(q)
+        }
     }
     val shortModelLabel = remember(selectedModel) {
         selectedModel.substringAfterLast('/').removePrefix("models/")
@@ -292,13 +304,31 @@ internal fun ModelTriangleDropdown(
             expanded = expanded,
             onDismissRequest = { expanded = false },
             modifier = Modifier
-                .widthIn(min = 250.dp, max = 320.dp)
-                .heightIn(max = 360.dp)
+                .widthIn(min = 260.dp, max = 330.dp)
+                .heightIn(max = 380.dp)
                 .background(CtrlCard)
                 .border(1.dp, CtrlBorder, RoundedCornerShape(12.dp))
         ) {
-            mergedModels.take(40).forEachIndexed { idx, m ->
+            if (mergedModels.size > 10) {
+                Box(modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp)) {
+                    OutlinedTextField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        placeholder = { Text("Поиск модели...", fontSize = 10.sp, color = CtrlMuted) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag("vika_model_search_input"),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = CtrlCyan,
+                            unfocusedBorderColor = CtrlBorder,
+                            focusedTextColor = Color.White,
+                            unfocusedTextColor = Color.White
+                        )
+                    )
+                }
+            }
+            visibleModels.take(40).forEachIndexed { idx, m ->
                 val isCur = selectedModel == m.id
+                val vision = AiProviderCatalog.inferVisionSupport(activeProvider, m.id, m.description)
                 DropdownMenuItem(
                     modifier = Modifier.testTag("vika_model_option_$idx"),
                     text = {
@@ -327,7 +357,9 @@ internal fun ModelTriangleDropdown(
                                     )
                                 }
                             }
+                            VisionSupportBadge(vision)
                             if (isCur) {
+                                Spacer(modifier = Modifier.width(4.dp))
                                 Icon(
                                     imageVector = Icons.Default.Check,
                                     contentDescription = "Выбрана",
@@ -344,6 +376,29 @@ internal fun ModelTriangleDropdown(
                 )
             }
         }
+    }
+}
+
+@Composable
+internal fun VisionSupportBadge(support: VisionSupport) {
+    val color = when (support) {
+        VisionSupport.YES -> CtrlGreen
+        VisionSupport.NO -> CtrlMuted
+        VisionSupport.UNKNOWN -> CtrlAmber
+    }
+    Surface(
+        color = color.copy(alpha = 0.14f),
+        shape = RoundedCornerShape(6.dp)
+    ) {
+        Text(
+            text = support.shortRu,
+            color = color,
+            fontFamily = FontFamily.Monospace,
+            fontWeight = FontWeight.Bold,
+            fontSize = 8.sp,
+            modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
+            maxLines = 1
+        )
     }
 }
 

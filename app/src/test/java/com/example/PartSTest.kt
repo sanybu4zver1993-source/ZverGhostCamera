@@ -93,9 +93,9 @@ class PartSTest {
         ByokManager.syncFromPrefs(context)
         assertEquals(ReasoningLevel.MEDIUM, ByokManager.reasoningLevelFlow.value)
 
-        // Gemini 2.5 series uses integer thinkingBudget + scaled maxOutputTokens
+        // Gemini 2.5 series uses integer thinkingBudget + scaled maxOutputTokens (2048 on AUTO for thinking headroom)
         val g25Auto = GeminiByokClient.buildGenerationConfig("gemini-2.5-flash", reasoningLevel = ReasoningLevel.AUTO)
-        assertEquals(1200, g25Auto.getInt("maxOutputTokens"))
+        assertEquals(2048, g25Auto.getInt("maxOutputTokens"))
         assertEquals(0, g25Auto.getJSONObject("thinkingConfig").getInt("thinkingBudget"))
 
         val g25ProOff = GeminiByokClient.buildGenerationConfig("gemini-2.5-pro", reasoningLevel = ReasoningLevel.OFF)
@@ -127,7 +127,7 @@ class PartSTest {
         )
         assertFalse(claudeAuto.has("thinking"))
         assertTrue(claudeAuto.has("temperature"))
-        assertEquals(1200, claudeAuto.getInt("max_tokens"))
+        assertEquals(2048, claudeAuto.getInt("max_tokens"))
 
         val claudeHigh = MultiProviderAiClient.buildAnthropicRequestJson(
             modelId = "claude-sonnet-4-20250514",

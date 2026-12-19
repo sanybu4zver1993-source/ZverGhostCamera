@@ -6,7 +6,10 @@ import android.net.NetworkCapabilities
 import android.util.Base64
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.Authenticator
 import okhttp3.ConnectionSpec
+import okhttp3.CookieJar
+import okhttp3.Dns
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -43,6 +46,7 @@ object GeminiByokClient {
     private val directClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
             .connectionSpecs(listOf(ConnectionSpec.RESTRICTED_TLS, ConnectionSpec.MODERN_TLS))
+            .cookieJar(CookieJar.NO_COOKIES)
             .followRedirects(false)
             .followSslRedirects(false)
             .connectTimeout(10, TimeUnit.SECONDS)
@@ -78,6 +82,9 @@ object GeminiByokClient {
         val proxy = resolveEffectiveProxy(config)
         val built = OkHttpClient.Builder()
             .connectionSpecs(listOf(ConnectionSpec.RESTRICTED_TLS, ConnectionSpec.MODERN_TLS))
+            .cookieJar(CookieJar.NO_COOKIES)
+            .proxyAuthenticator(Authenticator.NONE)
+            .dns(StrictProxyDns)
             .followRedirects(false)
             .followSslRedirects(false)
             .proxy(proxy)
@@ -110,6 +117,7 @@ object GeminiByokClient {
             base.newBuilder()
                 .connectionSpecs(listOf(ConnectionSpec.CLEARTEXT))
                 .proxy(Proxy.NO_PROXY)
+                .dns(Dns.SYSTEM)
                 .build()
         } else {
             base
@@ -223,16 +231,26 @@ object GeminiByokClient {
                     val latency = System.currentTimeMillis() - pageStart
                     val bodyStr = resp.body?.string().orEmpty()
                     if (!resp.isSuccessful) {
-                        val errMsg = ByokManager.sanitizeForLog(extractApiError(bodyStr, resp.code), keyString)
+                        val failure = TransportShieldGuard.buildHttpFailure(
+                            provider = AiProvider.GEMINI,
+                            keyLabel = "",
+                            httpCode = resp.code,
+                            body = bodyStr,
+                            contentType = resp.header("Content-Type"),
+                            cfRay = resp.header("cf-ray"),
+                            requestId = resp.header("x-request-id") ?: resp.header("request-id"),
+                            retryAfterHeader = resp.header("Retry-After"),
+                            secretKey = keyString
+                        )
                         ByokManager.recordHttpLog(
                             method = "GET",
                             endpoint = "/v1beta/models?page=${pages + 1}",
                             httpCode = resp.code,
                             latencyMs = latency,
-                            detail = errMsg,
+                            detail = failure.messageRu,
                             secretKey = keyString
                         )
-                        return@withContext Result.failure(IllegalStateException(errMsg))
+                        return@withContext Result.failure(LlmFailureException(failure))
                     }
                     val root = JSONObject(bodyStr)
                     val modelsArr = root.optJSONArray("models") ?: JSONArray()
@@ -376,8 +394,10 @@ object GeminiByokClient {
         allowThinkingConfig: Boolean = true,
         reasoningLevel: ReasoningLevel = ReasoningLevel.AUTO
     ): JSONObject {
+        val isThinking = shouldUseFastThinkingCap(modelId)
         val maxOut = when (reasoningLevel) {
-            ReasoningLevel.AUTO, ReasoningLevel.OFF -> 1200
+            ReasoningLevel.AUTO -> if (isThinking) 2048 else 1200
+            ReasoningLevel.OFF -> 1200
             ReasoningLevel.LOW -> 2048
             ReasoningLevel.MEDIUM -> 4096
             ReasoningLevel.HIGH -> 8192
@@ -424,14 +444,51 @@ object GeminiByokClient {
         extraImages: List<Pair<ByteArray, String>> = emptyList(),
         transportConfig: ByokManager.ProxyTransportConfig = ByokManager.ProxyTransportConfig(),
         historyTurns: List<Pair<String, String>> = emptyList(),
-        reasoningLevel: ReasoningLevel = ReasoningLevel.AUTO
+        reasoningLevel: ReasoningLevel = ReasoningLevel.AUTO,
+        keyLabel: String = "",
+        context: Context? = null,
+        providerRoutePolicy: TransportRoutePolicy = TransportRoutePolicy.INHERIT_GLOBAL,
+        keyRoutePolicy: TransportRoutePolicy = TransportRoutePolicy.INHERIT_GLOBAL
     ): Result<GenerationResponse> = withContext(Dispatchers.IO) {
         val activeBaseUrl = testBaseUrlOverride?.trimEnd('/') ?: BASE_URL
-        val activeClient = buildClientForBaseUrl(transportConfig, activeBaseUrl)
         val keyCopy = apiKeyChars.clone()
         val keyString = String(keyCopy).trim()
         val startMs = System.currentTimeMillis()
         val cleanModel = modelId.removePrefix("models/").trim()
+        val effectivePolicy = TransportShieldGuard.resolveEffectiveRoutePolicy(
+            transportConfig,
+            providerRoutePolicy,
+            keyRoutePolicy
+        )
+        val effectiveTransport = if (testBaseUrlOverride != null && isLoopbackHttpUrl(activeBaseUrl)) {
+            transportConfig
+        } else {
+            val shield = TransportShieldGuard.evaluateShield(
+                context = context,
+                globalConfig = transportConfig,
+                providerPolicy = providerRoutePolicy,
+                keyPolicy = keyRoutePolicy,
+                targetBaseUrl = activeBaseUrl
+            )
+            if (!shield.allowed) {
+                Arrays.fill(keyCopy, '0')
+                val msg = shield.blockReasonRu ?: "Блок щита связи"
+                ByokManager.recordHttpLog("POST", "/v1beta/models/$cleanModel:generateContent", -2, 0L, msg, keyString)
+                return@withContext Result.failure(
+                    LlmFailureException(
+                        LlmFailure(
+                            provider = AiProvider.GEMINI,
+                            keyLabel = keyLabel,
+                            httpCode = 0,
+                            messageRu = msg,
+                            isTransportBlocked = true
+                        )
+                    )
+                )
+            }
+            TransportShieldGuard.proxyConfigForPolicy(transportConfig, effectivePolicy)
+        }
+        val activeClient = buildClientForBaseUrl(effectiveTransport, activeBaseUrl)
         if (cleanModel.isEmpty()) {
             Arrays.fill(keyCopy, '0')
             return@withContext Result.failure(IllegalArgumentException("Модель не выбрана"))
@@ -520,17 +577,27 @@ object GeminiByokClient {
                             useThinkingConfig = false
                             return@use
                         }
-                        val errMsg = ByokManager.sanitizeForLog(extractApiError(bodyStr, resp.code), keyString)
+                        val failure = TransportShieldGuard.buildHttpFailure(
+                            provider = AiProvider.GEMINI,
+                            keyLabel = keyLabel,
+                            httpCode = resp.code,
+                            body = bodyStr,
+                            contentType = resp.header("Content-Type"),
+                            cfRay = resp.header("cf-ray"),
+                            requestId = resp.header("x-request-id") ?: resp.header("request-id"),
+                            retryAfterHeader = resp.header("Retry-After"),
+                            secretKey = keyString
+                        )
                         ByokManager.recordHttpLog(
                             method = "POST",
                             endpoint = "/v1beta/models/$cleanModel:generateContent",
                             httpCode = resp.code,
                             latencyMs = latency,
-                            detail = errMsg,
+                            detail = failure.messageRu,
                             secretKey = keyString
                         )
                         ByokManager.recordStats(cleanModel, 0, 0, 0, latency, success = false)
-                        return@withContext Result.failure(IllegalStateException(errMsg))
+                        return@withContext Result.failure(LlmFailureException(failure))
                     }
 
                     val root = JSONObject(bodyStr)

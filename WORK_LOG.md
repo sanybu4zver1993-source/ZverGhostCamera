@@ -642,3 +642,35 @@
 - **Аудит DEX Release (`dexdump -d` по `classes.dex`):** `TOTAL_METHODS=51752 MAX_REGS=241 HIGH_REG_METHODS_GE_256=0`.
 - **Debug сборка (`compile_applet`):** `BUILD VERIFIED`.
 - **На физическом устройстве Redmi 13C (`23108RN04Y`, Android 15 / HyperOS 2.0):** визуальная оценка единой шторки, читаемости ответов Вики, плавности открытия фото/видео и живой показ/скрытие копий в Fossify Gallery — `UNVERIFIED` до проверки на устройстве.
+
+---
+
+## 2026-12-19 — Часть 4 (Part V: Мультиключ «Вика ИИ», Cohere, каскад, поиск моделей и защита транспорта Transport Shield)
+
+### 1. Реализованные изменения
+- **`LlmTransportShield.kt` (новый файл):**
+  - Добавлены политики маршрутизации `TransportRoutePolicy` (`INHERIT_GLOBAL`, `TOR_ONLY_FAIL_CLOSED`, `VPN_OR_TOR_ONLY`, `DIRECT_ALLOWED`), модели `TransportShieldSnapshot`, `LlmFailure`/`LlmFailureException`, `ApiKeyEntry`/`ApiKeySummary`, `CascadeConfig`, `CascadeAttemptRecord`, `CascadeResult`.
+  - Реализованы `StrictProxyDns` (блокирует локальное DNS-разрешение удалённых хостов при работе через прокси) и `TransportShieldGuard` (`isVpnActive`, `resolveEffectiveRoutePolicy`, `proxyConfigForPolicy`, `deadlineMsFor`, `evaluateShield`, `parseRetryAfterMs`, `buildHttpFailure` с разбором HTML/Cloudflare `cf-ray`, `Content-Type`, `error.type`/`error.code` и `x-request-id`).
+- **`AiProviderSpec.kt`:**
+  - Добавлен `AiProvider.COHERE` (`https://api.cohere.ai/compatibility/v1`, модели Command A / Vision / R+ / R), перечисление `VisionSupport` (`YES`/`NO`/`UNKNOWN`), `AiProviderCatalog.inferVisionSupport(...)` и строгая привязка ключа к хосту/origin `AiProviderCatalog.validateBaseUrlForProvider(...)`.
+- **`ByokManager.kt`:**
+  - Реализован зашифрованный JSON-пул ключей v2 (`{"v":2,"keys":[...]}`) внутри существующего AES-256-GCM слота `AndroidKeyStore` с прозрачной миграцией старых одиночных ключей, статусами ключей (`healthy`/rate-limit/auth error), политиками `TransportRoutePolicy` на провайдера, настройками `CascadeConfig` и `registerSecretForRedaction` (маскирование ключей без префикса Cohere/custom и заголовков `x-goog-api-key`/`x-api-key`/`authorization`).
+  - В `refreshPoolFlows` сохранена обратная совместимость с `hasKey(context, p)` для legacy-тестов без аппаратного `AndroidKeyStore`.
+- **`GeminiByokClient.kt` и `MultiProviderAiClient.kt`:**
+  - Усилены OkHttp-клиенты: `CookieJar.NO_COOKIES`, `Authenticator.NONE`, `StrictProxyDns` для проксируемых соединений (loopback-тесты используют `Dns.SYSTEM`), отключение кеша/редиректов, TLS 1.3/1.2 и pre-flight проверка `TransportShieldGuard`.
+  - `AUTO` бюджет токенов рассуждения поднят до `2048` для thinking-моделей (Gemini / Anthropic / OpenAI-compatible); ошибки HTTP возвращаются как типизированные `LlmFailureException`.
+  - Подключён `AiProvider.COHERE` через `OPENAI_COMPATIBLE` и добавлен умный авто-каскад `generateWithCascade(...)` (до 3 попыток, дедлайн 30с direct / 50с Tor, ротация ключей на `429` с учётом `Retry-After`, отметка auth-ошибок `401/403`, запрет обхода `isTransportBlocked` и opt-in кросс-провайдерный Vision-фолбэк только на разрешённые `VisionSupport.YES`).
+- **`VikaEngineSheet.kt` (новый файл), `VikaProviderControls.kt`, `VikaAiSheet.kt`, `VikaAiTabs.kt`:**
+  - Добавлена компактная шторка «Движок» (`vika_engine_sheet`, кнопка щита `vika_open_engine_sheet_btn` в шапке `VikaAiSheet`) с живой карточкой статуса VPN/Tor щита, честной пометкой об ограничениях non-root перед сотовой вышкой, выбором политики маршрута на провайдера и на ключ, карточками пула ключей, формой добавления ключа и настройками авто-каскада (`>= 48.dp`).
+  - `executeTask` в `VikaAiSheet` переведён на `MultiProviderAiClient.generateWithCascade(...)`; в `ModelTriangleDropdown` и `VikaKeysModelsTabContent` добавлен поиск при `> 10` моделях и бейджи `VisionSupport` (`Фото`/`Текст`/`?`).
+- **Тесты (`PartVMultiKeyCascadeAndTransportTest.kt`, `PartSTest.kt`):**
+  - Добавлено 7 тестов в `PartVMultiKeyCascadeAndTransportTest` (Cohere/`VisionSupport`/host binding, JSON-пул v2 + миграция + редакция секретов, типизированные 403 HTML/JSON + `cf-ray` + `Retry-After`, fail-closed `TransportShieldGuard` + `StrictProxyDns`, живой loopback `generateWithCascade`, `AUTO` `2048` токенов, `VikaEngineSheet` и поиск моделей `> 10`).
+  - В `PartSTest.kt` обновлены ожидания `AUTO` бюджета `1200 -> 2048` для `gemini-2.5-flash` и `claude-sonnet-4-20250514`.
+
+### 2. Верификация Части 4 (Part V)
+- **Локальные тесты (`./gradlew :app:testDebugUnitTest`):** в полном прогоне **210/212 PASS** (`PartVMultiKeyCascadeAndTransportTest` **7/7 PASS**); после обновления ожиданий `1200 -> 2048` в `PartSTest.kt` повторный целевой прогон `PartSTest` и `PartIVaultKeyAndPlayerTest` (где ранее был транзиентный `AppNotIdleException`) завершился `BUILD SUCCESSFUL` (итого **212** тестов по **39** тестовым классам подтверждены в полном + целевом прогонах).
+- **Release R8 сборка (`./gradlew :app:minifyReleaseWithR8`):** `BUILD VERIFIED` (`BUILD SUCCESSFUL`).
+- **Аудит DEX Release (`dexdump -d` по `classes.dex`):** `TOTAL_METHODS=51888 MAX_REGS=241 HIGH_REG_METHODS_GE_256=0`.
+- **Debug сборка (`compile_applet`):** `BUILD VERIFIED`.
+- **На физическом устройстве Redmi 13C (`23108RN04Y`, Android 15 / HyperOS 2.0):** живой Tor SOCKS5 (`127.0.0.1:9050`), VPN-туннель, диагностика 4 ключей Groq и реальные вызовы Cohere/Cloudflare — `UNVERIFIED` до проверки на устройстве.
+

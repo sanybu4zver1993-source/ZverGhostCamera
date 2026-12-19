@@ -932,6 +932,7 @@ internal fun ColumnScope.VikaKeysModelsTabContent(
     var endpointError by remember(activeProvider) { mutableStateOf<String?>(null) }
     var manualModelInput by remember(activeProvider) { mutableStateOf("") }
     var modelFilter by remember(activeProvider) { mutableStateOf("ALL") }
+    var modelSearchQuery by remember(activeProvider) { mutableStateOf("") }
     var proxyHostInput by remember(transportConfig.host) { mutableStateOf(transportConfig.host) }
     var proxyPortInput by remember(transportConfig.port) { mutableStateOf(transportConfig.port.toString()) }
     var isProbingProxy by remember { mutableStateOf(false) }
@@ -1309,16 +1310,35 @@ internal fun ColumnScope.VikaKeysModelsTabContent(
             val curated = AiProviderCatalog.curatedModelsFor(activeProvider)
             if (discoveredModels.isEmpty()) curated else (discoveredModels + curated).distinctBy { it.id }
         }
-        val filteredModels = remember(combinedModels, modelFilter) {
+        if (combinedModels.size > 10) {
+            OutlinedTextField(
+                value = modelSearchQuery,
+                onValueChange = { modelSearchQuery = it },
+                label = { Text("Поиск по ${combinedModels.size} моделям...", fontSize = 10.sp) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth().testTag("vika_keys_model_search_input"),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = TabCyan,
+                    unfocusedBorderColor = TabBorder,
+                    focusedTextColor = Color.White,
+                    unfocusedTextColor = Color.White
+                )
+            )
+        }
+        val filteredModels = remember(combinedModels, modelFilter, modelSearchQuery) {
+            val q = modelSearchQuery.trim().lowercase()
             combinedModels.filter { m ->
                 val hay = "${m.id} ${m.displayName}".lowercase()
-                when (modelFilter) {
+                val matchesSearch = q.isEmpty() || hay.contains(q)
+                val vision = AiProviderCatalog.inferVisionSupport(activeProvider, m.id, m.description)
+                val matchesChip = when (modelFilter) {
                     "FAST" -> hay.contains("flash") || hay.contains("lite") || hay.contains("mini") || hay.contains("haiku") || hay.contains("instant") || hay.contains("8b") || hay.contains("fast") || hay.contains("turbo")
-                    "VISION" -> hay.contains("vision") || hay.contains("vl") || hay.contains("4o") || hay.contains("gemini") || hay.contains("claude") || hay.contains("scout") || hay.contains("maverick") || hay.contains("gpt-4") || hay.contains("llama-3.2")
+                    "VISION" -> vision == com.example.assist.VisionSupport.YES
                     "PRO" -> hay.contains("pro") || hay.contains("opus") || hay.contains("sonnet") || hay.contains("70b") || hay.contains("405b") || hay.contains("large") || hay.contains("r1")
                     "FREE" -> hay.contains(":free") || hay.contains("free")
                     else -> true
                 }
+                matchesSearch && matchesChip
             }
         }
 
@@ -1332,6 +1352,7 @@ internal fun ColumnScope.VikaKeysModelsTabContent(
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 filteredModels.take(30).forEach { m ->
                     val isCur = selectedModel == m.id
+                    val vision = AiProviderCatalog.inferVisionSupport(activeProvider, m.id, m.description)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1367,7 +1388,10 @@ internal fun ColumnScope.VikaKeysModelsTabContent(
                                 lineHeight = 12.sp
                             )
                         }
+                        Spacer(modifier = Modifier.width(6.dp))
+                        VisionSupportBadge(vision)
                         if (isCur) {
+                            Spacer(modifier = Modifier.width(6.dp))
                             Icon(Icons.Default.CheckCircle, contentDescription = "Выбрано", tint = TabGreen, modifier = Modifier.size(18.dp))
                         }
                     }

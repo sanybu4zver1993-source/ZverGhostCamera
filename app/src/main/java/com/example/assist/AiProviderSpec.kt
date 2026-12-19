@@ -82,6 +82,16 @@ enum class AiProvider(
         requiresAccountId = true,
         noteRu = "Требует Account ID из панели Cloudflare • 10k нейронов/день"
     ),
+    COHERE(
+        id = "cohere",
+        displayName = "Cohere",
+        shortBadge = "Cohere",
+        protocol = AiProtocol.OPENAI_COMPATIBLE,
+        defaultBaseUrl = "https://api.cohere.ai/compatibility/v1",
+        defaultModel = "command-a-03-2025",
+        keyPlaceholder = "Ключ Cohere",
+        noteRu = "OpenAI-совм. шлюз Cohere • Command A / R+ / Vision"
+    ),
     CUSTOM_OPENAI(
         id = "custom_openai",
         displayName = "Свой OpenAI API",
@@ -101,6 +111,12 @@ enum class AiProvider(
             return values().firstOrNull { it.id == clean || it.name.lowercase(Locale.ROOT) == clean } ?: GEMINI
         }
     }
+}
+
+enum class VisionSupport(val shortRu: String, val badgeRu: String) {
+    YES("Фото", "Vision: ДА"),
+    NO("Текст", "Vision: НЕТ"),
+    UNKNOWN("?", "Vision: ?")
 }
 
 enum class VikaRolePreset(
@@ -195,6 +211,70 @@ enum class ReasoningLevel(
 }
 
 object AiProviderCatalog {
+    fun inferVisionSupport(
+        provider: AiProvider,
+        modelId: String,
+        description: String = ""
+    ): VisionSupport {
+        val hay = "$modelId $description".lowercase(Locale.ROOT)
+        if (hay.contains("vision") ||
+            hay.contains("-vl") ||
+            hay.contains("vl-") ||
+            hay.contains("scout") ||
+            hay.contains("maverick") ||
+            hay.contains("gpt-4o") ||
+            hay.contains("4o-mini") ||
+            hay.contains("gemini") ||
+            hay.contains("claude-3") ||
+            hay.contains("claude-4") ||
+            hay.contains("sonnet-4") ||
+            hay.contains("opus-4") ||
+            hay.contains("haiku-4") ||
+            hay.contains("pixtral") ||
+            hay.contains("llava") ||
+            hay.contains("aya-vision") ||
+            hay.contains("command-a-vision") ||
+            hay.contains("image") ||
+            hay.contains("multimodal")
+        ) {
+            return VisionSupport.YES
+        }
+        return when (provider) {
+            AiProvider.GEMINI -> if (hay.contains("gemma")) VisionSupport.UNKNOWN else VisionSupport.YES
+            AiProvider.CLAUDE -> VisionSupport.YES
+            AiProvider.COHERE -> {
+                if (hay.contains("command-r") || hay.contains("command-a-03") || hay.contains("command-light")) {
+                    VisionSupport.NO
+                } else {
+                    VisionSupport.UNKNOWN
+                }
+            }
+            AiProvider.GROQ -> {
+                if (hay.contains("llama-3.3") || hay.contains("llama-3.1") || hay.contains("mixtral") || hay.contains("gemma") || hay.contains("deepseek") || hay.contains("qwen")) {
+                    VisionSupport.NO
+                } else {
+                    VisionSupport.UNKNOWN
+                }
+            }
+            AiProvider.CLOUDFLARE -> {
+                if (hay.contains("qwq") || hay.contains("llama-3.3") || hay.contains("deepseek") || hay.contains("mistral")) {
+                    VisionSupport.NO
+                } else {
+                    VisionSupport.UNKNOWN
+                }
+            }
+            AiProvider.OPENROUTER,
+            AiProvider.NVIDIA -> {
+                if (hay.contains("deepseek-chat") || hay.contains("deepseek-r1") || hay.contains("llama-3.3") || hay.contains("nemotron") || hay.contains("qwq")) {
+                    VisionSupport.NO
+                } else {
+                    VisionSupport.UNKNOWN
+                }
+            }
+            AiProvider.CUSTOM_OPENAI -> VisionSupport.UNKNOWN
+        }
+    }
+
     fun curatedModelsFor(provider: AiProvider): List<ByokManager.DiscoveredModel> = when (provider) {
         AiProvider.GEMINI -> listOf(
             ByokManager.DiscoveredModel("gemini-2.5-flash", "Gemini 2.5 Flash", "Быстрая мультимодальная модель", 1_000_000, 65_536),
@@ -229,6 +309,12 @@ object AiProviderCatalog {
             ByokManager.DiscoveredModel("@cf/meta/llama-3.2-11b-vision-instruct", "Llama 3.2 11B Vision (CF)", "Анализ фото на edge Cloudflare", 128_000, 4_096),
             ByokManager.DiscoveredModel("@cf/meta/llama-3.3-70b-instruct-fp8-fast", "Llama 3.3 70B FP8 Fast", "Текстовый разбор и отчёты", 24_000, 4_096),
             ByokManager.DiscoveredModel("@cf/qwen/qwq-32b", "Qwen QwQ 32B (CF)", "Логика и аудит текста", 24_000, 4_096)
+        )
+        AiProvider.COHERE -> listOf(
+            ByokManager.DiscoveredModel("command-a-03-2025", "Command A (03-2025)", "Флагман Cohere • текст и анализ", 256_000, 8_192),
+            ByokManager.DiscoveredModel("command-a-vision-07-2025", "Command A Vision", "Мультимодальная модель Cohere", 128_000, 8_192),
+            ByokManager.DiscoveredModel("command-r-plus-08-2024", "Command R+ (08-2024)", "Точный текстовый разбор", 128_000, 4_096),
+            ByokManager.DiscoveredModel("command-r-08-2024", "Command R (08-2024)", "Быстрый текст и сводки", 128_000, 4_096)
         )
         AiProvider.CUSTOM_OPENAI -> listOf(
             ByokManager.DiscoveredModel("gpt-4o-mini", "GPT-4o Mini / Default", "Стандартная OpenAI-совместимая", 128_000, 16_384),
@@ -286,5 +372,28 @@ object AiProviderCatalog {
             return Result.failure(IllegalArgumentException("Account ID Cloudflare содержит недопустимые символы"))
         }
         return Result.success("https://api.cloudflare.com/client/v4/accounts/$clean/ai/v1")
+    }
+
+    /**
+     * Strict host/origin key binding: prevents a key stored for one provider from being
+     * redirected to an unrelated third-party host via endpointOverride.
+     */
+    fun validateBaseUrlForProvider(provider: AiProvider, rawUrl: String): Result<String> {
+        return when (provider) {
+            AiProvider.CLOUDFLARE -> resolveCloudflareOpenAiBaseUrl(rawUrl)
+            AiProvider.CUSTOM_OPENAI -> validateAndNormalizeBaseUrl(rawUrl)
+            else -> {
+                if (rawUrl.isBlank()) return Result.success(provider.defaultBaseUrl)
+                val normalized = validateAndNormalizeBaseUrl(rawUrl).getOrElse { return Result.failure(it) }
+                val expectedHost = try { URI(provider.defaultBaseUrl).host?.lowercase(Locale.ROOT).orEmpty() } catch (_: Exception) { "" }
+                val actualHost = try { URI(normalized).host?.lowercase(Locale.ROOT).orEmpty() } catch (_: Exception) { "" }
+                val isLoopback = actualHost == "127.0.0.1" || actualHost == "localhost" || actualHost == "::1" || actualHost == "[::1]"
+                if (actualHost != expectedHost && !isLoopback) {
+                    Result.failure(IllegalArgumentException("Ключ ${provider.shortBadge} привязан к $expectedHost (отклонён хост $actualHost)"))
+                } else {
+                    Result.success(normalized)
+                }
+            }
+        }
     }
 }

@@ -1,10 +1,12 @@
 package com.example.assist
 
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.Base64
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -52,6 +54,7 @@ object MultiProviderAiClient {
             baseClient.newBuilder()
                 .connectionSpecs(listOf(okhttp3.ConnectionSpec.CLEARTEXT))
                 .proxy(Proxy.NO_PROXY)
+                .dns(okhttp3.Dns.SYSTEM)
                 .build()
         } else {
             baseClient
@@ -62,15 +65,21 @@ object MultiProviderAiClient {
         provider: AiProvider,
         endpointOrAccountId: String = ""
     ): Result<String> {
-        return when (provider) {
-            AiProvider.GEMINI,
-            AiProvider.CLAUDE,
-            AiProvider.GROQ,
-            AiProvider.OPENROUTER,
-            AiProvider.NVIDIA -> Result.success(provider.defaultBaseUrl)
-            AiProvider.CLOUDFLARE -> AiProviderCatalog.resolveCloudflareOpenAiBaseUrl(endpointOrAccountId)
-            AiProvider.CUSTOM_OPENAI -> AiProviderCatalog.validateAndNormalizeBaseUrl(endpointOrAccountId)
-        }
+        return AiProviderCatalog.validateBaseUrlForProvider(provider, endpointOrAccountId)
+    }
+
+    private fun isThinkingStyleModel(modelId: String): Boolean {
+        val low = modelId.lowercase(Locale.ROOT)
+        return low.contains("r1") ||
+            low.contains("qwq") ||
+            low.contains("thinking") ||
+            low.contains("reasoner") ||
+            low.contains("o1-") ||
+            low.contains("o3-") ||
+            low == "o1" ||
+            low == "o3" ||
+            low.contains("claude-3-7") ||
+            low.contains("sonnet-4")
     }
 
     /**
@@ -162,9 +171,19 @@ object MultiProviderAiClient {
                 val body = resp.body?.string().orEmpty()
                 if (!resp.isSuccessful) {
                     if (resp.code == 401 || resp.code == 403) {
-                        val err = ByokManager.sanitizeForLog(extractGenericApiError(body, resp.code, AiProvider.CLAUDE), keyString)
-                        ByokManager.recordHttpLog("GET", "/v1/models", resp.code, latency, err, keyString)
-                        return Result.failure(IllegalStateException(err))
+                        val failure = TransportShieldGuard.buildHttpFailure(
+                            provider = AiProvider.CLAUDE,
+                            keyLabel = "",
+                            httpCode = resp.code,
+                            body = body,
+                            contentType = resp.header("Content-Type"),
+                            cfRay = resp.header("cf-ray"),
+                            requestId = resp.header("x-request-id") ?: resp.header("request-id"),
+                            retryAfterHeader = resp.header("Retry-After"),
+                            secretKey = keyString
+                        )
+                        ByokManager.recordHttpLog("GET", "/v1/models", resp.code, latency, failure.messageRu, keyString)
+                        return Result.failure(LlmFailureException(failure))
                     }
                     // Older keys or restricted endpoints can fall back to curated Anthropic models
                     val fallback = AiProviderCatalog.curatedModelsFor(AiProvider.CLAUDE)
@@ -207,9 +226,19 @@ object MultiProviderAiClient {
                 val body = resp.body?.string().orEmpty()
                 if (!resp.isSuccessful) {
                     if (resp.code == 401 || resp.code == 403) {
-                        val err = ByokManager.sanitizeForLog(extractGenericApiError(body, resp.code, provider), keyString)
-                        ByokManager.recordHttpLog("GET", logEndpoint, resp.code, latency, err, keyString)
-                        return Result.failure(IllegalStateException(err))
+                        val failure = TransportShieldGuard.buildHttpFailure(
+                            provider = provider,
+                            keyLabel = "",
+                            httpCode = resp.code,
+                            body = body,
+                            contentType = resp.header("Content-Type"),
+                            cfRay = resp.header("cf-ray"),
+                            requestId = resp.header("x-request-id") ?: resp.header("request-id"),
+                            retryAfterHeader = resp.header("Retry-After"),
+                            secretKey = keyString
+                        )
+                        ByokManager.recordHttpLog("GET", logEndpoint, resp.code, latency, failure.messageRu, keyString)
+                        return Result.failure(LlmFailureException(failure))
                     }
                     // Some OpenAI-compatible gateways (or Cloudflare scoped tokens) don't expose /models
                     if (resp.code == 404 || resp.code == 405) {
@@ -217,9 +246,19 @@ object MultiProviderAiClient {
                         ByokManager.recordHttpLog("GET", logEndpoint, resp.code, latency, "curated=${curated.size}", keyString)
                         return Result.success(curated)
                     }
-                    val err = ByokManager.sanitizeForLog(extractGenericApiError(body, resp.code, provider), keyString)
-                    ByokManager.recordHttpLog("GET", logEndpoint, resp.code, latency, err, keyString)
-                    return Result.failure(IllegalStateException(err))
+                    val failure = TransportShieldGuard.buildHttpFailure(
+                        provider = provider,
+                        keyLabel = "",
+                        httpCode = resp.code,
+                        body = body,
+                        contentType = resp.header("Content-Type"),
+                        cfRay = resp.header("cf-ray"),
+                        requestId = resp.header("x-request-id") ?: resp.header("request-id"),
+                        retryAfterHeader = resp.header("Retry-After"),
+                        secretKey = keyString
+                    )
+                    ByokManager.recordHttpLog("GET", logEndpoint, resp.code, latency, failure.messageRu, keyString)
+                    return Result.failure(LlmFailureException(failure))
                 }
 
                 val parsed = parseOpenAiModelsJson(body, provider)
@@ -250,7 +289,11 @@ object MultiProviderAiClient {
         endpointOrAccountId: String = "",
         transportConfig: ByokManager.ProxyTransportConfig = ByokManager.ProxyTransportConfig(),
         historyTurns: List<Pair<String, String>> = emptyList(),
-        reasoningLevel: ReasoningLevel = ReasoningLevel.AUTO
+        reasoningLevel: ReasoningLevel = ReasoningLevel.AUTO,
+        keyLabel: String = "",
+        context: Context? = null,
+        providerRoutePolicy: TransportRoutePolicy = TransportRoutePolicy.INHERIT_GLOBAL,
+        keyRoutePolicy: TransportRoutePolicy = TransportRoutePolicy.INHERIT_GLOBAL
     ): Result<GeminiByokClient.GenerationResponse> = withContext(Dispatchers.IO) {
         if (provider == AiProvider.GEMINI) {
             return@withContext GeminiByokClient.generateContent(
@@ -263,7 +306,11 @@ object MultiProviderAiClient {
                 extraImages = extraImages,
                 transportConfig = transportConfig,
                 historyTurns = historyTurns,
-                reasoningLevel = reasoningLevel
+                reasoningLevel = reasoningLevel,
+                keyLabel = keyLabel,
+                context = context,
+                providerRoutePolicy = providerRoutePolicy,
+                keyRoutePolicy = keyRoutePolicy
             )
         }
 
@@ -279,7 +326,39 @@ object MultiProviderAiClient {
             val baseUrl = resolveBaseUrl(provider, endpointOrAccountId).getOrElse {
                 return@withContext Result.failure(it)
             }
-            val activeClient = buildClientForEndpoint(transportConfig, baseUrl)
+            val effectivePolicy = TransportShieldGuard.resolveEffectiveRoutePolicy(
+                transportConfig,
+                providerRoutePolicy,
+                keyRoutePolicy
+            )
+            val effectiveTransport = if (TransportShieldGuard.isLoopbackUrl(baseUrl)) {
+                transportConfig
+            } else {
+                val shield = TransportShieldGuard.evaluateShield(
+                    context = context,
+                    globalConfig = transportConfig,
+                    providerPolicy = providerRoutePolicy,
+                    keyPolicy = keyRoutePolicy,
+                    targetBaseUrl = baseUrl
+                )
+                if (!shield.allowed) {
+                    val msg = shield.blockReasonRu ?: "Блок щита связи"
+                    ByokManager.recordHttpLog("POST", "/${provider.id}/chat", -2, 0L, msg, keyString)
+                    return@withContext Result.failure(
+                        LlmFailureException(
+                            LlmFailure(
+                                provider = provider,
+                                keyLabel = keyLabel,
+                                httpCode = 0,
+                                messageRu = msg,
+                                isTransportBlocked = true
+                            )
+                        )
+                    )
+                }
+                TransportShieldGuard.proxyConfigForPolicy(transportConfig, effectivePolicy)
+            }
+            val activeClient = buildClientForEndpoint(effectiveTransport, baseUrl)
 
             // Prepare vision-safe image payloads (converting WebP -> clean JPEG when required)
             val safePrimary = if (imageBytes != null && imageBytes.isNotEmpty()) {
@@ -333,10 +412,20 @@ object MultiProviderAiClient {
                                     allowThinking = false
                                     return@use
                                 }
-                                val errMsg = ByokManager.sanitizeForLog(extractGenericApiError(body, resp.code, provider), keyString)
-                                ByokManager.recordHttpLog("POST", "/v1/messages", resp.code, latency, errMsg, keyString)
+                                val failure = TransportShieldGuard.buildHttpFailure(
+                                    provider = provider,
+                                    keyLabel = keyLabel,
+                                    httpCode = resp.code,
+                                    body = body,
+                                    contentType = resp.header("Content-Type"),
+                                    cfRay = resp.header("cf-ray"),
+                                    requestId = resp.header("x-request-id") ?: resp.header("request-id"),
+                                    retryAfterHeader = resp.header("Retry-After"),
+                                    secretKey = keyString
+                                )
+                                ByokManager.recordHttpLog("POST", "/v1/messages", resp.code, latency, failure.messageRu, keyString)
                                 ByokManager.recordStats(cleanModel, 0, 0, 0, latency, success = false)
-                                return@withContext Result.failure(IllegalStateException(errMsg))
+                                return@withContext Result.failure(LlmFailureException(failure))
                             }
                             val parsed = parseAnthropicResponseJson(body, cleanModel, latency)
                             ByokManager.recordHttpLog(
@@ -393,10 +482,20 @@ object MultiProviderAiClient {
                                     allowReasoningEffort = false
                                     return@use
                                 }
-                                val errMsg = ByokManager.sanitizeForLog(extractGenericApiError(body, resp.code, provider), keyString)
-                                ByokManager.recordHttpLog("POST", logEndpoint, resp.code, latency, errMsg, keyString)
+                                val failure = TransportShieldGuard.buildHttpFailure(
+                                    provider = provider,
+                                    keyLabel = keyLabel,
+                                    httpCode = resp.code,
+                                    body = body,
+                                    contentType = resp.header("Content-Type"),
+                                    cfRay = resp.header("cf-ray"),
+                                    requestId = resp.header("x-request-id") ?: resp.header("request-id"),
+                                    retryAfterHeader = resp.header("Retry-After"),
+                                    secretKey = keyString
+                                )
+                                ByokManager.recordHttpLog("POST", logEndpoint, resp.code, latency, failure.messageRu, keyString)
                                 ByokManager.recordStats(cleanModel, 0, 0, 0, latency, success = false)
-                                return@withContext Result.failure(IllegalStateException(errMsg))
+                                return@withContext Result.failure(LlmFailureException(failure))
                             }
                             val parsed = parseOpenAiChatResponseJson(body, cleanModel, latency)
                             ByokManager.recordHttpLog(
@@ -426,6 +525,271 @@ object MultiProviderAiClient {
             Arrays.fill(keyCopy, '0')
             tempTranscoded.forEach { Arrays.fill(it, 0.toByte()) }
         }
+    }
+
+    /**
+     * Smart auto-cascade across pooled keys of the active provider and (if enabled) fallback providers.
+     *
+     * Guarantees:
+     * - Max 3 attempts total (`cascadeConfig.maxAttempts.coerceIn(1, 3)`).
+     * - Strict total deadline: 30s direct/VPN, 50s Tor/SOCKS5.
+     * - On 429: marks key on cooldown honoring `Retry-After` and rotates to next ready key.
+     * - On 401/403: flags key health without deleting it.
+     * - NEVER bypasses a fail-closed TransportShield block onto a weaker/direct route.
+     * - Cross-provider Vision fallback requires explicit user opt-in AND VisionSupport.YES target model.
+     */
+    suspend fun generateWithCascade(
+        context: Context,
+        primaryProvider: AiProvider,
+        primaryModelId: String,
+        systemPrompt: String,
+        userPrompt: String,
+        imageBytes: ByteArray? = null,
+        imageMimeType: String = "image/webp",
+        extraImages: List<Pair<ByteArray, String>> = emptyList(),
+        transportConfig: ByokManager.ProxyTransportConfig = ByokManager.getTransportConfig(context),
+        historyTurns: List<Pair<String, String>> = emptyList(),
+        reasoningLevel: ReasoningLevel = ReasoningLevel.AUTO,
+        cascadeConfig: CascadeConfig = ByokManager.getCascadeConfig(context)
+    ): Result<CascadeResult> = withContext(Dispatchers.IO) {
+        val hasImage = (imageBytes != null && imageBytes.isNotEmpty()) || extraImages.any { it.first.isNotEmpty() }
+        val maxAttempts = if (cascadeConfig.enabled) cascadeConfig.maxAttempts.coerceIn(1, 3) else 1
+        val nowMs = System.currentTimeMillis()
+        val trail = mutableListOf<CascadeAttemptRecord>()
+
+        data class CandidateTarget(
+            val provider: AiProvider,
+            val modelId: String,
+            val keyEntry: ApiKeyEntry,
+            val endpoint: String,
+            val providerPolicy: TransportRoutePolicy,
+            val isFallbackProvider: Boolean
+        )
+
+        val candidates = mutableListOf<CandidateTarget>()
+
+        // 1. Active provider pool (healthy non-cooldown keys first)
+        val primaryProviderPolicy = ByokManager.getProviderRoutePolicy(context, primaryProvider)
+        val primarySharedEndpoint = ByokManager.getProviderEndpointConfig(context, primaryProvider)
+        val primaryKeys = ByokManager.getKeyPoolEntries(context, primaryProvider)
+            .filter { it.enabled && it.secret.isNotBlank() }
+        val readyPrimary = primaryKeys.filter { !it.isInCooldown(nowMs) }
+        val orderedPrimary = if (readyPrimary.isNotEmpty()) readyPrimary else primaryKeys.sortedBy { it.cooldownUntilMs }
+        for (k in orderedPrimary) {
+            candidates.add(
+                CandidateTarget(
+                    provider = primaryProvider,
+                    modelId = primaryModelId.trim().ifEmpty { primaryProvider.defaultModel },
+                    keyEntry = k,
+                    endpoint = k.endpointOverride.ifBlank { primarySharedEndpoint },
+                    providerPolicy = primaryProviderPolicy,
+                    isFallbackProvider = false
+                )
+            )
+        }
+
+        // 2. Cross-provider fallback (strictly gated for images!)
+        if (cascadeConfig.enabled && cascadeConfig.allowCrossProviderFallback) {
+            val allowImages = !hasImage || cascadeConfig.allowVisionCrossProviderFallback
+            if (allowImages) {
+                val allowedPool = if (hasImage) {
+                    cascadeConfig.allowedFallbackProviders
+                } else {
+                    if (cascadeConfig.allowedFallbackProviders.isNotEmpty()) {
+                        cascadeConfig.allowedFallbackProviders
+                    } else {
+                        AiProvider.values().toSet()
+                    }
+                }
+                for (fp in allowedPool) {
+                    if (fp == primaryProvider) continue
+                    val fbModel = ByokManager.getModelName(context, fp).ifBlank { fp.defaultModel }
+                    if (hasImage && AiProviderCatalog.inferVisionSupport(fp, fbModel) != VisionSupport.YES) {
+                        continue
+                    }
+                    val fbPolicy = ByokManager.getProviderRoutePolicy(context, fp)
+                    val fbSharedEndpoint = ByokManager.getProviderEndpointConfig(context, fp)
+                    val fbKeys = ByokManager.getKeyPoolEntries(context, fp)
+                        .filter { it.enabled && it.secret.isNotBlank() && !it.isInCooldown(nowMs) }
+                    for (k in fbKeys.take(1)) {
+                        candidates.add(
+                            CandidateTarget(
+                                provider = fp,
+                                modelId = fbModel,
+                                keyEntry = k,
+                                endpoint = k.endpointOverride.ifBlank { fbSharedEndpoint },
+                                providerPolicy = fbPolicy,
+                                isFallbackProvider = true
+                            )
+                        )
+                    }
+                }
+            }
+        }
+
+        if (candidates.isEmpty()) {
+            return@withContext Result.failure(
+                LlmFailureException(
+                    LlmFailure(
+                        provider = primaryProvider,
+                        messageRu = "Нет активных ключей для ${primaryProvider.shortBadge} (и резервных провайдеров)."
+                    )
+                )
+            )
+        }
+
+        val primaryEffectivePolicy = TransportShieldGuard.resolveEffectiveRoutePolicy(
+            transportConfig,
+            primaryProviderPolicy,
+            candidates.first().keyEntry.routePolicy
+        )
+        val deadlineMs = TransportShieldGuard.deadlineMsFor(transportConfig, primaryEffectivePolicy)
+        var lastError: Throwable? = null
+
+        val cappedCandidates = candidates.take(maxAttempts)
+        val timedOutResult = withTimeoutOrNull(deadlineMs) {
+            for ((idx, target) in cappedCandidates.withIndex()) {
+                val effPolicy = TransportShieldGuard.resolveEffectiveRoutePolicy(
+                    transportConfig,
+                    target.providerPolicy,
+                    target.keyEntry.routePolicy
+                )
+                val targetUrl = if (target.provider == AiProvider.GEMINI) {
+                    GeminiByokClient.testBaseUrlOverride ?: target.provider.defaultBaseUrl
+                } else {
+                    resolveBaseUrl(target.provider, target.endpoint).getOrElse { err ->
+                        lastError = err
+                        trail.add(CascadeAttemptRecord(target.provider, target.keyEntry.label, effPolicy.shortRu, 0, false, err.message.orEmpty()))
+                        continue
+                    }
+                }
+                val shield = if (TransportShieldGuard.isLoopbackUrl(targetUrl)) {
+                    TransportShieldSnapshot(
+                        effectivePolicy = effPolicy,
+                        globalMode = transportConfig.mode,
+                        vpnActive = false,
+                        socks5Reachable = false,
+                        allowed = true,
+                        isLocalLoopback = true,
+                        routeBadgeRu = "Локально (127.0.0.1)"
+                    )
+                } else {
+                    TransportShieldGuard.evaluateShield(
+                        context = context,
+                        globalConfig = transportConfig,
+                        providerPolicy = target.providerPolicy,
+                        keyPolicy = target.keyEntry.routePolicy,
+                        targetBaseUrl = targetUrl
+                    )
+                }
+                if (!shield.allowed) {
+                    val blockMsg = shield.blockReasonRu ?: "Заблокировано щитом связи"
+                    val blockedFailure = LlmFailure(
+                        provider = target.provider,
+                        keyLabel = target.keyEntry.label,
+                        httpCode = 0,
+                        messageRu = blockMsg,
+                        isTransportBlocked = true
+                    )
+                    trail.add(CascadeAttemptRecord(target.provider, target.keyEntry.label, shield.routeBadgeRu, 0, false, blockMsg))
+                    // Fail-closed: NEVER bypass a blocked shield to a weaker/direct route!
+                    return@withTimeoutOrNull Result.failure<CascadeResult>(LlmFailureException(blockedFailure))
+                }
+
+                val keyChars = target.keyEntry.secret.toCharArray()
+                val res = try {
+                    generateContent(
+                        provider = target.provider,
+                        apiKeyChars = keyChars,
+                        modelId = target.modelId,
+                        systemPrompt = systemPrompt,
+                        userPrompt = userPrompt,
+                        imageBytes = imageBytes,
+                        imageMimeType = imageMimeType,
+                        extraImages = extraImages,
+                        endpointOrAccountId = target.endpoint,
+                        transportConfig = transportConfig,
+                        historyTurns = historyTurns,
+                        reasoningLevel = reasoningLevel,
+                        keyLabel = target.keyEntry.label,
+                        context = context,
+                        providerRoutePolicy = target.providerPolicy,
+                        keyRoutePolicy = target.keyEntry.routePolicy
+                    )
+                } finally {
+                    Arrays.fill(keyChars, '0')
+                }
+
+                val ok = res.getOrNull()
+                if (ok != null) {
+                    ByokManager.markKeyHealthy(context, target.provider, target.keyEntry.id)
+                    trail.add(CascadeAttemptRecord(target.provider, target.keyEntry.label, shield.routeBadgeRu, 200, true, "OK"))
+                    return@withTimeoutOrNull Result.success(
+                        CascadeResult(
+                            response = ok,
+                            provider = target.provider,
+                            keyLabel = target.keyEntry.label,
+                            routeBadgeRu = shield.routeBadgeRu,
+                            attemptsUsed = idx + 1,
+                            usedFallbackProvider = target.isFallbackProvider,
+                            attemptTrail = trail.toList()
+                        )
+                    )
+                }
+
+                val err = res.exceptionOrNull()
+                lastError = err
+                val failure = (err as? LlmFailureException)?.failure
+                when {
+                    failure?.isTransportBlocked == true -> {
+                        trail.add(CascadeAttemptRecord(target.provider, target.keyEntry.label, shield.routeBadgeRu, 0, false, failure.messageRu))
+                        return@withTimeoutOrNull Result.failure<CascadeResult>(LlmFailureException(failure))
+                    }
+                    failure?.isRateLimit == true -> {
+                        ByokManager.markKeyRateLimited(
+                            context = context,
+                            provider = target.provider,
+                            keyId = target.keyEntry.id,
+                            httpCode = failure.httpCode,
+                            retryAfterMs = failure.retryAfterMs,
+                            summary = failure.messageRu
+                        )
+                    }
+                    failure?.isAuthOrForbidden == true -> {
+                        ByokManager.markKeyAuthError(
+                            context = context,
+                            provider = target.provider,
+                            keyId = target.keyEntry.id,
+                            httpCode = failure.httpCode,
+                            summary = failure.messageRu
+                        )
+                    }
+                }
+                trail.add(
+                    CascadeAttemptRecord(
+                        provider = target.provider,
+                        keyLabel = target.keyEntry.label,
+                        routeBadgeRu = shield.routeBadgeRu,
+                        httpCode = failure?.httpCode ?: -1,
+                        succeeded = false,
+                        summary = failure?.messageRu ?: err?.message.orEmpty()
+                    )
+                )
+            }
+            Result.failure(
+                lastError ?: IllegalStateException("Все попытки каскада (${cappedCandidates.size}) завершились ошибкой")
+            )
+        }
+
+        timedOutResult ?: Result.failure(
+            LlmFailureException(
+                LlmFailure(
+                    provider = primaryProvider,
+                    messageRu = "Таймаут каскада (${deadlineMs / 1000L}с) — ни один ключ не успел ответить.",
+                    isTimeoutOrNetwork = true
+                )
+            )
+        )
     }
 
     internal fun buildAnthropicRequestJson(
@@ -492,7 +856,8 @@ object MultiProviderAiClient {
         }
         val enableThinking = allowThinkingConfig && budgetTokens > 0
         val maxTokens = when (reasoningLevel) {
-            ReasoningLevel.AUTO, ReasoningLevel.OFF -> 1200
+            ReasoningLevel.AUTO -> if (isThinkingStyleModel(modelId)) 2048 else 1200
+            ReasoningLevel.OFF -> 1200
             ReasoningLevel.LOW -> 4096
             ReasoningLevel.MEDIUM -> 8192
             ReasoningLevel.HIGH -> 12288
@@ -580,7 +945,8 @@ object MultiProviderAiClient {
             ReasoningLevel.AUTO, ReasoningLevel.OFF -> null
         }
         val maxTokens = when (reasoningLevel) {
-            ReasoningLevel.AUTO, ReasoningLevel.OFF -> 1200
+            ReasoningLevel.AUTO -> if (isThinkingStyleModel(modelId)) 2048 else 1200
+            ReasoningLevel.OFF -> 1200
             ReasoningLevel.LOW -> 2048
             ReasoningLevel.MEDIUM -> 4096
             ReasoningLevel.HIGH -> 8192

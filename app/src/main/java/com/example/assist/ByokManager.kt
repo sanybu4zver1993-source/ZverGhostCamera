@@ -45,6 +45,9 @@ object ByokManager {
     private const val KEY_ACTIVE_PROVIDER = "byok_active_provider"
     private const val KEY_ACTIVE_ROLE = "byok_active_role"
     private const val KEY_REASONING_LEVEL = "byok_reasoning_level"
+    private const val KEY_PROVIDER_ROUTE_PREFIX = "byok_route_policy_"
+    private const val KEY_CASCADE_CONFIG = "byok_cascade_config_json"
+    private const val KEY_POOL_VERSION = 2
     private const val AES_GCM = "AES/GCM/NoPadding"
 
     const val DEFAULT_MODEL_FALLBACK = "gemini-2.5-flash"
@@ -207,20 +210,51 @@ object ByokManager {
     private val _contextMemoryEnabledFlow = MutableStateFlow(true)
     val contextMemoryEnabledFlow: StateFlow<Boolean> = _contextMemoryEnabledFlow.asStateFlow()
 
+    private val _keyPoolSummariesFlow = MutableStateFlow<List<ApiKeySummary>>(emptyList())
+    val keyPoolSummariesFlow: StateFlow<List<ApiKeySummary>> = _keyPoolSummariesFlow.asStateFlow()
+
+    private val _allKeyPoolCountsFlow = MutableStateFlow<Map<AiProvider, Int>>(emptyMap())
+    val allKeyPoolCountsFlow: StateFlow<Map<AiProvider, Int>> = _allKeyPoolCountsFlow.asStateFlow()
+
+    private val _providerRoutePoliciesFlow = MutableStateFlow<Map<AiProvider, TransportRoutePolicy>>(emptyMap())
+    val providerRoutePoliciesFlow: StateFlow<Map<AiProvider, TransportRoutePolicy>> = _providerRoutePoliciesFlow.asStateFlow()
+
+    private val _cascadeConfigFlow = MutableStateFlow(CascadeConfig())
+    val cascadeConfigFlow: StateFlow<CascadeConfig> = _cascadeConfigFlow.asStateFlow()
+
+    private val registeredSecrets = mutableSetOf<String>()
+
     private val geminiApiKeyRegex = Regex("""AIza[0-9A-Za-z\-_]{8,}""")
     private val providerKeyRegex = Regex("""\b(?:sk-ant-[A-Za-z0-9\-_]{6,}|sk-or-[A-Za-z0-9\-_]{6,}|sk-[A-Za-z0-9\-_]{10,}|gsk_[A-Za-z0-9\-_]{8,}|nvapi-[A-Za-z0-9\-_]{8,})""")
     private val bearerRegex = Regex("""(Bearer\s+)[A-Za-z0-9\-_\.=+/]{8,}""", RegexOption.IGNORE_CASE)
     private val queryKeyRegex = Regex("""([?&](?:key|api_key|x-goog-api-key|x-api-key)=)[^&\s]+""", RegexOption.IGNORE_CASE)
+    private val headerKeyRegex = Regex("""((?:x-goog-api-key|x-api-key|authorization)\s*[:=]\s*)(?:Bearer\s+)?[^\s,;]+""", RegexOption.IGNORE_CASE)
+
+    fun registerSecretForRedaction(secret: String?) {
+        val clean = secret?.trim().orEmpty()
+        if (clean.length >= 8) {
+            synchronized(ramLock) {
+                registeredSecrets.add(clean)
+            }
+        }
+    }
 
     fun sanitizeForLog(raw: String, secretKey: String? = null): String {
         var cleaned = raw
         if (!secretKey.isNullOrBlank()) {
             cleaned = cleaned.replace(secretKey, "***REDACTED***")
         }
+        val known = synchronized(ramLock) { registeredSecrets.toList() }
+        for (sec in known) {
+            if (sec.length >= 8 && cleaned.contains(sec)) {
+                cleaned = cleaned.replace(sec, "***REDACTED***")
+            }
+        }
         cleaned = geminiApiKeyRegex.replace(cleaned, "AIza***REDACTED***")
         cleaned = providerKeyRegex.replace(cleaned, "***KEY_REDACTED***")
         cleaned = bearerRegex.replace(cleaned, "$1***REDACTED***")
         cleaned = queryKeyRegex.replace(cleaned, "$1***REDACTED***")
+        cleaned = headerKeyRegex.replace(cleaned, "$1***REDACTED***")
         return cleaned
     }
 
@@ -287,6 +321,8 @@ object ByokManager {
         _discoveredModelsFlow.value = getDiscoveredModels(appCtx, provider)
         _providerEndpointFlow.value = getProviderEndpointConfig(appCtx, provider)
         _configuredProvidersFlow.value = computeConfiguredProviders(appCtx)
+        refreshPoolFlows(appCtx, provider)
+        _providerRoutePoliciesFlow.value = loadAllProviderRoutePolicies(appCtx)
         _modelFetchStatusFlow.value = null
     }
 
@@ -369,6 +405,73 @@ object ByokManager {
         _reasoningLevelFlow.value = getReasoningLevel(appCtx)
         _transportConfigFlow.value = getTransportConfig(appCtx)
         _contextMemoryEnabledFlow.value = isContextMemoryEnabled(appCtx)
+        _providerRoutePoliciesFlow.value = loadAllProviderRoutePolicies(appCtx)
+        _cascadeConfigFlow.value = getCascadeConfig(appCtx)
+        refreshPoolFlows(appCtx, provider)
+    }
+
+    private fun routePolicyKeyFor(provider: AiProvider): String = "$KEY_PROVIDER_ROUTE_PREFIX${provider.id}"
+
+    private fun loadAllProviderRoutePolicies(context: Context): Map<AiProvider, TransportRoutePolicy> {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        return AiProvider.values().associateWith { p ->
+            TransportRoutePolicy.fromId(prefs.getString(routePolicyKeyFor(p), TransportRoutePolicy.INHERIT_GLOBAL.id))
+        }
+    }
+
+    fun getProviderRoutePolicy(context: Context, provider: AiProvider = getActiveProvider(context)): TransportRoutePolicy {
+        val raw = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(routePolicyKeyFor(provider), TransportRoutePolicy.INHERIT_GLOBAL.id)
+        return TransportRoutePolicy.fromId(raw)
+    }
+
+    fun saveProviderRoutePolicy(context: Context, provider: AiProvider, policy: TransportRoutePolicy) {
+        val appCtx = context.applicationContext ?: context
+        appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(routePolicyKeyFor(provider), policy.id)
+            .apply()
+        _providerRoutePoliciesFlow.value = loadAllProviderRoutePolicies(appCtx)
+    }
+
+    fun getCascadeConfig(context: Context): CascadeConfig {
+        val raw = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_CASCADE_CONFIG, null) ?: return CascadeConfig()
+        return try {
+            val obj = JSONObject(raw)
+            val allowedArr = obj.optJSONArray("allowedFallbackProviders") ?: JSONArray()
+            val allowed = mutableSetOf<AiProvider>()
+            for (i in 0 until allowedArr.length()) {
+                val id = allowedArr.optString(i)
+                if (id.isNotBlank()) allowed.add(AiProvider.fromId(id))
+            }
+            CascadeConfig(
+                enabled = obj.optBoolean("enabled", true),
+                maxAttempts = obj.optInt("maxAttempts", 3).coerceIn(1, 3),
+                allowCrossProviderFallback = obj.optBoolean("allowCrossProviderFallback", true),
+                allowVisionCrossProviderFallback = obj.optBoolean("allowVisionCrossProviderFallback", false),
+                allowedFallbackProviders = allowed
+            )
+        } catch (_: Exception) {
+            CascadeConfig()
+        }
+    }
+
+    fun saveCascadeConfig(context: Context, config: CascadeConfig) {
+        val appCtx = context.applicationContext ?: context
+        val normalized = config.copy(maxAttempts = config.maxAttempts.coerceIn(1, 3))
+        val obj = JSONObject().apply {
+            put("enabled", normalized.enabled)
+            put("maxAttempts", normalized.maxAttempts)
+            put("allowCrossProviderFallback", normalized.allowCrossProviderFallback)
+            put("allowVisionCrossProviderFallback", normalized.allowVisionCrossProviderFallback)
+            put("allowedFallbackProviders", JSONArray(normalized.allowedFallbackProviders.map { it.id }))
+        }
+        appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_CASCADE_CONFIG, obj.toString())
+            .apply()
+        _cascadeConfigFlow.value = normalized
     }
 
     fun isContextMemoryEnabled(context: Context): Boolean {
@@ -560,41 +663,92 @@ object ByokManager {
         return prefs.contains(ciphertextKeyFor(provider)) && prefs.contains(ivKeyFor(provider))
     }
 
-    fun saveKey(
-        context: Context,
-        apiKeyChars: CharArray,
-        provider: AiProvider = getActiveProvider(context)
-    ) {
-        val appCtx = context.applicationContext ?: context
-        val trimmed = String(apiKeyChars).trim().toCharArray()
-        Arrays.fill(apiKeyChars, '0')
-        val bytes = String(trimmed).toByteArray(Charsets.UTF_8)
-        Arrays.fill(trimmed, '0')
+    internal fun serializeKeyPool(entries: List<ApiKeyEntry>): String {
+        val arr = JSONArray()
+        for (e in entries) {
+            arr.put(
+                JSONObject().apply {
+                    put("id", e.id)
+                    put("label", e.label)
+                    put("secret", e.secret)
+                    put("endpointOverride", e.endpointOverride)
+                    put("routePolicy", e.routePolicy.id)
+                    put("cooldownUntilMs", e.cooldownUntilMs)
+                    put("lastHttpCode", e.lastHttpCode)
+                    put("lastErrorSummary", e.lastErrorSummary)
+                    put("enabled", e.enabled)
+                }
+            )
+        }
+        return JSONObject().apply {
+            put("v", KEY_POOL_VERSION)
+            put("keys", arr)
+        }.toString()
+    }
+
+    internal fun parseKeyPoolPayload(raw: String): List<ApiKeyEntry> {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return emptyList()
+        if (trimmed.startsWith("{")) {
+            try {
+                val root = JSONObject(trimmed)
+                val arr = root.optJSONArray("keys")
+                if (arr != null) {
+                    val out = mutableListOf<ApiKeyEntry>()
+                    for (i in 0 until arr.length()) {
+                        val obj = arr.optJSONObject(i) ?: continue
+                        val sec = obj.optString("secret", "").trim()
+                        if (sec.isEmpty()) continue
+                        out.add(
+                            ApiKeyEntry(
+                                id = obj.optString("id").ifBlank { UUID.randomUUID().toString().take(10) },
+                                label = obj.optString("label").ifBlank { "Ключ ${i + 1}" },
+                                secret = sec,
+                                endpointOverride = obj.optString("endpointOverride", "").trim(),
+                                routePolicy = TransportRoutePolicy.fromId(obj.optString("routePolicy")),
+                                cooldownUntilMs = obj.optLong("cooldownUntilMs", 0L),
+                                lastHttpCode = obj.optInt("lastHttpCode", 0),
+                                lastErrorSummary = obj.optString("lastErrorSummary", ""),
+                                enabled = obj.optBoolean("enabled", true)
+                            )
+                        )
+                    }
+                    return out
+                }
+            } catch (_: Exception) {
+                // Fall through to legacy single-key parsing
+            }
+        }
+        // Legacy plaintext single key stored inside AES-256-GCM slot
+        return listOf(
+            ApiKeyEntry(
+                id = "legacy",
+                label = "Основной ключ",
+                secret = trimmed,
+                enabled = true
+            )
+        )
+    }
+
+    private fun writeEncryptedPayload(context: Context, provider: AiProvider, payload: String) {
+        val bytes = payload.toByteArray(Charsets.UTF_8)
         try {
             val key = getOrCreateKey(keystoreAliasFor(provider))
             val cipher = Cipher.getInstance(AES_GCM)
             cipher.init(Cipher.ENCRYPT_MODE, key)
             val iv = cipher.iv
             val ciphertext = cipher.doFinal(bytes)
-
-            appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 .edit()
                 .putString(ciphertextKeyFor(provider), Base64.encodeToString(ciphertext, Base64.NO_WRAP))
                 .putString(ivKeyFor(provider), Base64.encodeToString(iv, Base64.NO_WRAP))
                 .apply()
-            if (provider == getActiveProvider(appCtx)) {
-                _hasKeyFlow.value = true
-            }
-            _configuredProvidersFlow.value = computeConfiguredProviders(appCtx)
         } finally {
             Arrays.fill(bytes, 0.toByte())
         }
     }
 
-    fun decryptKey(
-        context: Context,
-        provider: AiProvider = getActiveProvider(context)
-    ): CharArray? {
+    private fun readDecryptedPayload(context: Context, provider: AiProvider): String? {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val ctB64 = prefs.getString(ciphertextKeyFor(provider), null) ?: return null
         val ivB64 = prefs.getString(ivKeyFor(provider), null) ?: return null
@@ -607,12 +761,229 @@ object ByokManager {
             val cipher = Cipher.getInstance(AES_GCM)
             cipher.init(Cipher.DECRYPT_MODE, entry.secretKey, GCMParameterSpec(128, iv))
             rawBytes = cipher.doFinal(ct)
-            String(rawBytes, Charsets.UTF_8).toCharArray()
+            String(rawBytes, Charsets.UTF_8)
         } catch (_: Exception) {
             null
         } finally {
             rawBytes?.let { Arrays.fill(it, 0.toByte()) }
         }
+    }
+
+    private fun refreshPoolFlows(context: Context, activeProvider: AiProvider = getActiveProvider(context)) {
+        val activeSummaries = getKeyPoolSummaries(context, activeProvider)
+        _keyPoolSummariesFlow.value = activeSummaries
+        _hasKeyFlow.value = activeSummaries.any { it.enabled } || hasKey(context, activeProvider)
+        val counts = AiProvider.values().associateWith { p ->
+            if (p == activeProvider) activeSummaries.size else getKeyPoolEntries(context, p).size
+        }
+        _allKeyPoolCountsFlow.value = counts
+        _configuredProvidersFlow.value = AiProvider.values()
+            .filter { p -> (counts[p] ?: 0) > 0 || hasKey(context, p) }
+            .toSet()
+    }
+
+    @Volatile
+    internal var testKeyPoolStoreOverride: MutableMap<AiProvider, List<ApiKeyEntry>>? = null
+
+    fun getKeyPoolEntries(
+        context: Context,
+        provider: AiProvider = getActiveProvider(context)
+    ): List<ApiKeyEntry> {
+        val override = testKeyPoolStoreOverride
+        if (override != null) {
+            val items = override[provider].orEmpty()
+            items.forEach { registerSecretForRedaction(it.secret) }
+            return items
+        }
+        val payload = readDecryptedPayload(context, provider) ?: return emptyList()
+        val parsed = parseKeyPoolPayload(payload)
+        parsed.forEach { registerSecretForRedaction(it.secret) }
+        return parsed
+    }
+
+    fun getKeyPoolSummaries(
+        context: Context,
+        provider: AiProvider = getActiveProvider(context),
+        nowMs: Long = System.currentTimeMillis()
+    ): List<ApiKeySummary> = getKeyPoolEntries(context, provider).map { it.toSummary(nowMs) }
+
+    fun saveKeyPool(
+        context: Context,
+        provider: AiProvider,
+        entries: List<ApiKeyEntry>
+    ) {
+        val appCtx = context.applicationContext ?: context
+        val override = testKeyPoolStoreOverride
+        if (override != null) {
+            entries.forEach { registerSecretForRedaction(it.secret) }
+            if (entries.isEmpty()) override.remove(provider) else override[provider] = entries.toList()
+            refreshPoolFlows(appCtx, getActiveProvider(appCtx))
+            return
+        }
+        if (entries.isEmpty()) {
+            deleteKey(appCtx, provider)
+            return
+        }
+        entries.forEach { registerSecretForRedaction(it.secret) }
+        writeEncryptedPayload(appCtx, provider, serializeKeyPool(entries))
+        refreshPoolFlows(appCtx, getActiveProvider(appCtx))
+    }
+
+    fun addKeyToPool(
+        context: Context,
+        provider: AiProvider,
+        label: String,
+        secretChars: CharArray,
+        endpointOverride: String = "",
+        routePolicy: TransportRoutePolicy = TransportRoutePolicy.INHERIT_GLOBAL
+    ): Result<ApiKeyEntry> {
+        val appCtx = context.applicationContext ?: context
+        val cleanSecret = String(secretChars).trim()
+        Arrays.fill(secretChars, '0')
+        if (cleanSecret.isEmpty()) {
+            return Result.failure(IllegalArgumentException("Ключ пустой"))
+        }
+        val cleanEndpoint = endpointOverride.trim()
+        if (cleanEndpoint.isNotEmpty()) {
+            AiProviderCatalog.validateBaseUrlForProvider(provider, cleanEndpoint).getOrElse {
+                return Result.failure(it)
+            }
+        }
+        val existing = getKeyPoolEntries(appCtx, provider).toMutableList()
+        val entry = ApiKeyEntry(
+            id = UUID.randomUUID().toString().take(10),
+            label = label.trim().ifBlank { "Ключ ${existing.size + 1}" },
+            secret = cleanSecret,
+            endpointOverride = cleanEndpoint,
+            routePolicy = routePolicy,
+            enabled = true
+        )
+        existing.add(entry)
+        saveKeyPool(appCtx, provider, existing)
+        return Result.success(entry)
+    }
+
+    fun updateKeyInPool(
+        context: Context,
+        provider: AiProvider,
+        keyId: String,
+        label: String? = null,
+        endpointOverride: String? = null,
+        routePolicy: TransportRoutePolicy? = null,
+        enabled: Boolean? = null
+    ): Result<Unit> {
+        val appCtx = context.applicationContext ?: context
+        if (endpointOverride != null && endpointOverride.trim().isNotEmpty()) {
+            AiProviderCatalog.validateBaseUrlForProvider(provider, endpointOverride.trim()).getOrElse {
+                return Result.failure(it)
+            }
+        }
+        val updated = getKeyPoolEntries(appCtx, provider).map { item ->
+            if (item.id != keyId) item else item.copy(
+                label = label?.trim()?.ifBlank { item.label } ?: item.label,
+                endpointOverride = endpointOverride?.trim() ?: item.endpointOverride,
+                routePolicy = routePolicy ?: item.routePolicy,
+                enabled = enabled ?: item.enabled
+            )
+        }
+        saveKeyPool(appCtx, provider, updated)
+        return Result.success(Unit)
+    }
+
+    fun removeKeyFromPool(context: Context, provider: AiProvider, keyId: String) {
+        val appCtx = context.applicationContext ?: context
+        val remaining = getKeyPoolEntries(appCtx, provider).filterNot { it.id == keyId }
+        saveKeyPool(appCtx, provider, remaining)
+    }
+
+    fun markKeyRateLimited(
+        context: Context,
+        provider: AiProvider,
+        keyId: String,
+        httpCode: Int,
+        retryAfterMs: Long?,
+        summary: String,
+        nowMs: Long = System.currentTimeMillis()
+    ) {
+        val appCtx = context.applicationContext ?: context
+        val cooldownMs = (retryAfterMs ?: 60_000L).coerceIn(5_000L, 15 * 60_000L)
+        val updated = getKeyPoolEntries(appCtx, provider).map { item ->
+            if (item.id != keyId) item else item.copy(
+                cooldownUntilMs = nowMs + cooldownMs,
+                lastHttpCode = httpCode,
+                lastErrorSummary = sanitizeForLog(summary).take(140)
+            )
+        }
+        if (updated.isNotEmpty()) saveKeyPool(appCtx, provider, updated)
+    }
+
+    fun markKeyAuthError(
+        context: Context,
+        provider: AiProvider,
+        keyId: String,
+        httpCode: Int,
+        summary: String
+    ) {
+        val appCtx = context.applicationContext ?: context
+        val updated = getKeyPoolEntries(appCtx, provider).map { item ->
+            if (item.id != keyId) item else item.copy(
+                lastHttpCode = httpCode,
+                lastErrorSummary = sanitizeForLog(summary).take(140)
+            )
+        }
+        if (updated.isNotEmpty()) saveKeyPool(appCtx, provider, updated)
+    }
+
+    fun markKeyHealthy(
+        context: Context,
+        provider: AiProvider,
+        keyId: String
+    ) {
+        val appCtx = context.applicationContext ?: context
+        val updated = getKeyPoolEntries(appCtx, provider).map { item ->
+            if (item.id != keyId) item else item.copy(
+                cooldownUntilMs = 0L,
+                lastHttpCode = 200,
+                lastErrorSummary = ""
+            )
+        }
+        if (updated.isNotEmpty()) saveKeyPool(appCtx, provider, updated)
+    }
+
+    fun saveKey(
+        context: Context,
+        apiKeyChars: CharArray,
+        provider: AiProvider = getActiveProvider(context)
+    ) {
+        val appCtx = context.applicationContext ?: context
+        val clean = String(apiKeyChars).trim()
+        Arrays.fill(apiKeyChars, '0')
+        if (clean.isEmpty()) {
+            deleteKey(appCtx, provider)
+            return
+        }
+        registerSecretForRedaction(clean)
+        val entry = ApiKeyEntry(
+            id = "primary",
+            label = "Основной ключ",
+            secret = clean,
+            enabled = true
+        )
+        writeEncryptedPayload(appCtx, provider, serializeKeyPool(listOf(entry)))
+        refreshPoolFlows(appCtx, getActiveProvider(appCtx))
+    }
+
+    fun decryptKey(
+        context: Context,
+        provider: AiProvider = getActiveProvider(context)
+    ): CharArray? {
+        val pool = getKeyPoolEntries(context, provider)
+        if (pool.isEmpty()) return null
+        val now = System.currentTimeMillis()
+        val chosen = pool.firstOrNull { it.enabled && !it.isInCooldown(now) }
+            ?: pool.firstOrNull { it.enabled }
+            ?: return null
+        return chosen.secret.toCharArray()
     }
 
     fun saveDiscoveredModels(
@@ -730,10 +1101,11 @@ object ByokManager {
             .apply()
         if (provider == getActiveProvider(appCtx)) {
             _hasKeyFlow.value = false
+            _keyPoolSummariesFlow.value = emptyList()
             _discoveredModelsFlow.value = emptyList()
-            _modelFetchStatusFlow.value = "Ключ ${provider.shortBadge} удалён из хранилища"
+            _modelFetchStatusFlow.value = "Ключи ${provider.shortBadge} удалены из хранилища"
         }
-        _configuredProvidersFlow.value = computeConfiguredProviders(appCtx)
+        refreshPoolFlows(appCtx, getActiveProvider(appCtx))
         try {
             val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
             val alias = keystoreAliasFor(provider)
