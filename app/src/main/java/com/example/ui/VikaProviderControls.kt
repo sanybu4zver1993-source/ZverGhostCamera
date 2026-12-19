@@ -50,6 +50,7 @@ private val CtrlMuted = Color(0xFF8FA3B0)
 internal fun VikaCompactAiSelectorStrip(
     activeProvider: AiProvider,
     configuredProviders: Set<AiProvider>,
+    keyCounts: Map<AiProvider, Int> = emptyMap(),
     hasActiveKey: Boolean,
     selectedModel: String,
     discoveredModels: List<ByokManager.DiscoveredModel>,
@@ -74,6 +75,7 @@ internal fun VikaCompactAiSelectorStrip(
             ProviderTriangleDropdown(
                 activeProvider = activeProvider,
                 configuredProviders = configuredProviders,
+                keyCounts = keyCounts,
                 hasActiveKey = hasActiveKey,
                 buttonTag = "vika_provider_dropdown_btn",
                 compact = true,
@@ -103,6 +105,8 @@ internal fun VikaCompactAiSelectorStrip(
                 onSelectRole = onSelectRole
             )
             ReasoningTriangleDropdown(
+                activeProvider = activeProvider,
+                selectedModel = selectedModel,
                 reasoningLevel = reasoningLevel,
                 buttonTag = "vika_reasoning_dropdown_btn",
                 compact = true,
@@ -117,6 +121,7 @@ internal fun VikaCompactAiSelectorStrip(
 internal fun ProviderTriangleDropdown(
     activeProvider: AiProvider,
     configuredProviders: Set<AiProvider>,
+    keyCounts: Map<AiProvider, Int> = emptyMap(),
     hasActiveKey: Boolean,
     buttonTag: String,
     compact: Boolean,
@@ -125,6 +130,12 @@ internal fun ProviderTriangleDropdown(
 ) {
     var expanded by remember { mutableStateOf(false) }
     val dotColor = if (hasActiveKey) CtrlGreen else CtrlAmber
+    val orderedProviders = remember(configuredProviders, keyCounts) {
+        AiProvider.values().sortedWith(
+            compareByDescending<AiProvider> { (keyCounts[it] ?: 0) > 0 || configuredProviders.contains(it) }
+                .thenByDescending { keyCounts[it] ?: 0 }
+        )
+    }
 
     Box(modifier = modifier) {
         Row(
@@ -187,9 +198,16 @@ internal fun ProviderTriangleDropdown(
                 .background(CtrlCard)
                 .border(1.dp, CtrlBorder, RoundedCornerShape(12.dp))
         ) {
-            AiProvider.values().forEach { provider ->
+            orderedProviders.forEach { provider ->
                 val isSelected = provider == activeProvider
-                val hasSlotKey = configuredProviders.contains(provider)
+                val count = keyCounts[provider] ?: 0
+                val hasSlotKey = count > 0 || configuredProviders.contains(provider)
+                val statusLabel = when {
+                    count > 1 -> "🔑 $count кл. в пуле"
+                    hasSlotKey -> "🔑 Ключ сохранён"
+                    provider == AiProvider.GROQ -> "Нет ключа • в аудите был 403"
+                    else -> "Нет ключа"
+                }
                 DropdownMenuItem(
                     modifier = Modifier.testTag("vika_provider_option_${provider.id}"),
                     text = {
@@ -207,7 +225,7 @@ internal fun ProviderTriangleDropdown(
                                     fontSize = 11.sp
                                 )
                                 Text(
-                                    text = if (hasSlotKey) "🔑 Ключ сохранён" else "Нет ключа",
+                                    text = statusLabel,
                                     color = if (hasSlotKey) CtrlGreen else CtrlMuted,
                                     fontSize = 9.sp
                                 )
@@ -309,6 +327,14 @@ internal fun ModelTriangleDropdown(
                 .background(CtrlCard)
                 .border(1.dp, CtrlBorder, RoundedCornerShape(12.dp))
         ) {
+            Text(
+                text = "${activeProvider.shortBadge.uppercase()} • МОДЕЛЕЙ: ${visibleModels.size}",
+                color = CtrlMuted,
+                fontFamily = FontFamily.Monospace,
+                fontWeight = FontWeight.Bold,
+                fontSize = 9.sp,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+            )
             if (mergedModels.size > 10) {
                 Box(modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp)) {
                     OutlinedTextField(
@@ -329,6 +355,9 @@ internal fun ModelTriangleDropdown(
             visibleModels.take(40).forEachIndexed { idx, m ->
                 val isCur = selectedModel == m.id
                 val vision = AiProviderCatalog.inferVisionSupport(activeProvider, m.id, m.description)
+                val isFreeBadge = m.id.contains(":free", ignoreCase = true) ||
+                    m.id.equals("openrouter/free", ignoreCase = true) ||
+                    m.description.contains("Бесплат", ignoreCase = true)
                 DropdownMenuItem(
                     modifier = Modifier.testTag("vika_model_option_$idx"),
                     text = {
@@ -356,6 +385,23 @@ internal fun ModelTriangleDropdown(
                                         overflow = TextOverflow.Ellipsis
                                     )
                                 }
+                            }
+                            if (isFreeBadge) {
+                                Surface(
+                                    color = CtrlCyan.copy(alpha = 0.14f),
+                                    shape = RoundedCornerShape(6.dp)
+                                ) {
+                                    Text(
+                                        text = "FREE",
+                                        color = CtrlCyan,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 7.sp,
+                                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+                                        maxLines = 1
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(3.dp))
                             }
                             VisionSupportBadge(vision)
                             if (isCur) {
@@ -512,6 +558,8 @@ internal fun RoleTriangleDropdown(
 
 @Composable
 internal fun ReasoningTriangleDropdown(
+    activeProvider: AiProvider = AiProvider.GEMINI,
+    selectedModel: String = activeProvider.defaultModel,
     reasoningLevel: ReasoningLevel,
     buttonTag: String,
     compact: Boolean,
@@ -519,6 +567,18 @@ internal fun ReasoningTriangleDropdown(
     onSelectReasoning: (ReasoningLevel) -> Unit
 ) {
     var expanded by remember { mutableStateOf(false) }
+    val supportedLevels = remember(activeProvider, selectedModel) {
+        AiProviderCatalog.supportedReasoningLevels(activeProvider, selectedModel)
+    }
+    val hasTuning = supportedLevels.size > 1
+    val effectiveLabel = remember(activeProvider, selectedModel, reasoningLevel, hasTuning) {
+        if (!hasTuning) {
+            if (compact) "Думка: нет" else "Без рассуждения (прямой ответ)"
+        } else {
+            if (compact) "Думка: ${reasoningLevel.shortRu}"
+            else AiProviderCatalog.reasoningOptionLabel(activeProvider, selectedModel, reasoningLevel).first
+        }
+    }
 
     Box(modifier = modifier) {
         Row(
@@ -527,7 +587,7 @@ internal fun ReasoningTriangleDropdown(
                 .defaultMinSize(minHeight = 48.dp)
                 .clip(RoundedCornerShape(10.dp))
                 .background(CtrlCard)
-                .border(1.dp, CtrlCyan.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
+                .border(1.dp, if (hasTuning) CtrlCyan.copy(alpha = 0.45f) else CtrlBorder, RoundedCornerShape(10.dp))
                 .clickable { expanded = true }
                 .padding(horizontal = if (compact) 8.dp else 12.dp, vertical = 6.dp)
                 .testTag(buttonTag),
@@ -544,8 +604,8 @@ internal fun ReasoningTriangleDropdown(
                     )
                 }
                 Text(
-                    text = if (compact) "Думка: ${reasoningLevel.shortRu}" else reasoningLevel.titleRu,
-                    color = CtrlCyan,
+                    text = effectiveLabel,
+                    color = if (hasTuning) CtrlCyan else CtrlMuted,
                     fontFamily = FontFamily.Monospace,
                     fontWeight = FontWeight.Bold,
                     fontSize = if (compact) 10.sp else 11.sp,
@@ -556,7 +616,7 @@ internal fun ReasoningTriangleDropdown(
             Icon(
                 imageVector = Icons.Default.ArrowDropDown,
                 contentDescription = "Выбрать уровень рассуждения",
-                tint = CtrlCyan,
+                tint = if (hasTuning) CtrlCyan else CtrlMuted,
                 modifier = Modifier.size(20.dp)
             )
         }
@@ -565,12 +625,27 @@ internal fun ReasoningTriangleDropdown(
             expanded = expanded,
             onDismissRequest = { expanded = false },
             modifier = Modifier
-                .widthIn(min = 230.dp, max = 300.dp)
+                .widthIn(min = 240.dp, max = 310.dp)
                 .background(CtrlCard)
                 .border(1.dp, CtrlBorder, RoundedCornerShape(12.dp))
         ) {
-            ReasoningLevel.values().forEach { level ->
-                val isCur = level == reasoningLevel
+            Text(
+                text = if (hasTuning) {
+                    "Уровни для ${selectedModel.substringAfterLast('/')}"
+                } else {
+                    "Модель без настройки рассуждения"
+                },
+                color = CtrlMuted,
+                fontFamily = FontFamily.Monospace,
+                fontWeight = FontWeight.Bold,
+                fontSize = 9.sp,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            supportedLevels.forEach { level ->
+                val isCur = level == reasoningLevel || (!hasTuning && level == ReasoningLevel.AUTO)
+                val (optTitle, optSub) = AiProviderCatalog.reasoningOptionLabel(activeProvider, selectedModel, level)
                 DropdownMenuItem(
                     modifier = Modifier.testTag("vika_reasoning_option_${level.id}"),
                     text = {
@@ -581,17 +656,17 @@ internal fun ReasoningTriangleDropdown(
                         ) {
                             Column(modifier = Modifier.weight(1f).padding(end = 6.dp)) {
                                 Text(
-                                    text = level.titleRu,
+                                    text = optTitle,
                                     color = if (isCur) CtrlGreen else Color.White,
                                     fontFamily = FontFamily.Monospace,
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 11.sp
                                 )
                                 Text(
-                                    text = level.subtitleRu,
+                                    text = optSub,
                                     color = CtrlMuted,
                                     fontSize = 9.sp,
-                                    maxLines = 1,
+                                    maxLines = 2,
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }

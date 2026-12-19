@@ -269,7 +269,7 @@ object GeminiByokClient {
 
                         val id = obj.optString("name").removePrefix("models/").trim()
                         if (id.isEmpty()) continue
-                        if (id.contains("embedding", ignoreCase = true) || id.contains("aqa", ignoreCase = true)) {
+                        if (!AiProviderCatalog.isChatGenerationModel(AiProvider.GEMINI, id)) {
                             continue
                         }
 

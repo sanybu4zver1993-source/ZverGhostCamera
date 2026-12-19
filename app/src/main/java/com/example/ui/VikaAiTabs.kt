@@ -88,6 +88,7 @@ internal fun ColumnScope.VikaTasksTabContent(
     context: Context,
     activeProvider: AiProvider,
     configuredProviders: Set<AiProvider>,
+    keyCounts: Map<AiProvider, Int> = emptyMap(),
     selectedModel: String,
     discoveredModels: List<ByokManager.DiscoveredModel>,
     activeRole: VikaRolePreset,
@@ -140,6 +141,7 @@ internal fun ColumnScope.VikaTasksTabContent(
     VikaCompactAiSelectorStrip(
         activeProvider = activeProvider,
         configuredProviders = configuredProviders,
+        keyCounts = keyCounts,
         hasActiveKey = hasKey,
         selectedModel = selectedModel,
         discoveredModels = discoveredModels,
@@ -904,6 +906,7 @@ internal fun ColumnScope.VikaKeysModelsTabContent(
     context: Context,
     activeProvider: AiProvider,
     configuredProviders: Set<AiProvider>,
+    keyCounts: Map<AiProvider, Int> = emptyMap(),
     providerEndpoint: String,
     activeRole: VikaRolePreset,
     reasoningLevel: ReasoningLevel = ReasoningLevel.AUTO,
@@ -949,6 +952,7 @@ internal fun ColumnScope.VikaKeysModelsTabContent(
         ProviderTriangleDropdown(
             activeProvider = activeProvider,
             configuredProviders = configuredProviders,
+            keyCounts = keyCounts,
             hasActiveKey = hasKey,
             buttonTag = "vika_keys_provider_dropdown_btn",
             compact = false,
@@ -1335,7 +1339,10 @@ internal fun ColumnScope.VikaKeysModelsTabContent(
                     "FAST" -> hay.contains("flash") || hay.contains("lite") || hay.contains("mini") || hay.contains("haiku") || hay.contains("instant") || hay.contains("8b") || hay.contains("fast") || hay.contains("turbo")
                     "VISION" -> vision == com.example.assist.VisionSupport.YES
                     "PRO" -> hay.contains("pro") || hay.contains("opus") || hay.contains("sonnet") || hay.contains("70b") || hay.contains("405b") || hay.contains("large") || hay.contains("r1")
-                    "FREE" -> hay.contains(":free") || hay.contains("free")
+                    "FREE" -> hay.contains(":free") || hay.contains("free") ||
+                        m.description.contains("бесплат", ignoreCase = true) ||
+                        m.description.contains("6/6") ||
+                        hay.contains("glm-4.7-flash") || hay.contains("glm-4.6v-flash") || hay.contains("glm-4.5-flash")
                     else -> true
                 }
                 matchesSearch && matchesChip
@@ -1500,6 +1507,8 @@ internal fun ColumnScope.VikaKeysModelsTabContent(
             fontSize = 10.sp
         )
         ReasoningTriangleDropdown(
+            activeProvider = activeProvider,
+            selectedModel = selectedModel,
             reasoningLevel = reasoningLevel,
             buttonTag = "vika_keys_reasoning_dropdown_btn",
             compact = false,

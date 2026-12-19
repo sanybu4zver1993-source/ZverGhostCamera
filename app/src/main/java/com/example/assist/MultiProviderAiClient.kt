@@ -73,11 +73,21 @@ object MultiProviderAiClient {
         return low.contains("r1") ||
             low.contains("qwq") ||
             low.contains("thinking") ||
+            low.contains("reasoning") ||
             low.contains("reasoner") ||
+            low.contains("gpt-oss") ||
             low.contains("o1-") ||
             low.contains("o3-") ||
             low == "o1" ||
             low == "o3" ||
+            low.contains("nemotron-3-ultra") ||
+            low.contains("glm-4.5") ||
+            low.contains("glm-4.6") ||
+            low.contains("glm-4.7") ||
+            low.contains("glm-5") ||
+            low.contains("kimi-k") ||
+            low.contains("step-5") ||
+            low.contains("inkling") ||
             low.contains("claude-3-7") ||
             low.contains("sonnet-4")
     }
@@ -991,7 +1001,7 @@ object MultiProviderAiClient {
                 val id = obj.optString("id").ifBlank { obj.optString("name") }.trim()
                 if (id.isEmpty()) continue
                 val low = id.lowercase(Locale.ROOT)
-                if (low.contains("embed") || low.contains("whisper") || low.contains("tts") || low.contains("moderation") || low.contains("rerank")) {
+                if (!AiProviderCatalog.isChatGenerationModel(provider, id)) {
                     continue
                 }
                 val name = obj.optString("name", obj.optString("display_name", id)).ifBlank { id }
@@ -1022,13 +1032,14 @@ object MultiProviderAiClient {
     private fun modelScore(provider: AiProvider, id: String): Int {
         val low = id.lowercase(Locale.ROOT)
         var score = 0
-        if (low.contains(":free")) score += 400
-        if (low.contains("vision") || low.contains("-vl") || low.contains("scout") || low.contains("maverick") || low.contains("4o") || low.contains("gemini-2.5") || low.contains("claude-3.7") || low.contains("sonnet-4")) {
+        if (low.contains(":free") || low == "openrouter/free") score += 450
+        if (low.contains("vision") || low.contains("-vl") || low.contains("-omni") || low.contains("scout") || low.contains("maverick") || low.contains("4o") || low.contains("gemini-3.5") || low.contains("gemini-2.5") || low.contains("claude-3.7") || low.contains("sonnet-4")) {
             score += 220
         }
-        if (low.contains("llama-4") || low.contains("llama-3.3") || low.contains("deepseek")) score += 120
-        if (low.contains("flash") || low.contains("mini") || low.contains("instant")) score += 50
-        if (provider == AiProvider.OPENROUTER && low.startsWith("google/")) score += 40
+        if (low.contains("glm-4.7-flash") || low.contains("glm-4.6v-flash")) score += 260
+        if (low.contains("llama-4") || low.contains("llama-3.3") || low.contains("gpt-oss") || low.contains("nemotron-3")) score += 120
+        if (low.contains("flash") || low.contains("mini") || low.contains("instant") || low.contains("lite")) score += 50
+        if (provider == AiProvider.OPENROUTER && low.startsWith("nvidia/")) score += 40
         return score
     }
 

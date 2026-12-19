@@ -166,8 +166,8 @@ class PartGPolishAndLogFixesTest {
         composeTestRule.waitForIdle()
 
         composeTestRule.onNodeWithText("СПЛИТ-КЛЮЧ GF256").assertIsDisplayed()
-        composeTestRule.onNodeWithText("✂️ РАЗБИТЬ КЛЮЧ").assertIsDisplayed()
-        composeTestRule.onNodeWithText("🧩 СОБРАТЬ ДОЛИ").assertIsDisplayed()
+        composeTestRule.onNodeWithText("✂️ РАЗБИТЬ").assertIsDisplayed()
+        composeTestRule.onNodeWithText("🧩 СОБРАТЬ").assertIsDisplayed()
         composeTestRule.onNodeWithText("2 из 3").assertIsDisplayed()
         composeTestRule.onNodeWithText("2 из 4").assertIsDisplayed()
         composeTestRule.onNodeWithText("3 из 5").assertIsDisplayed()

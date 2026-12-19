@@ -65,6 +65,7 @@ internal fun VikaEngineSheet(
     context: Context,
     activeProvider: AiProvider,
     configuredProviders: Set<AiProvider>,
+    keyCounts: Map<AiProvider, Int> = emptyMap(),
     keyPool: List<ApiKeySummary>,
     providerRoutePolicies: Map<AiProvider, TransportRoutePolicy>,
     cascadeConfig: CascadeConfig,
@@ -268,6 +269,7 @@ internal fun VikaEngineSheet(
                     ProviderTriangleDropdown(
                         activeProvider = activeProvider,
                         configuredProviders = configuredProviders,
+                        keyCounts = keyCounts,
                         hasActiveKey = keyPool.any { it.enabled },
                         buttonTag = "vika_engine_provider_btn",
                         compact = false,

@@ -27,9 +27,9 @@ enum class AiProvider(
         shortBadge = "Gemini",
         protocol = AiProtocol.GEMINI_NATIVE,
         defaultBaseUrl = "https://generativelanguage.googleapis.com/v1beta",
-        defaultModel = "gemini-2.5-flash",
+        defaultModel = "gemini-3.5-flash",
         keyPlaceholder = "Ключ Gemini (AIza...)",
-        noteRu = "Нативный протокол v1beta • фото WebP/JPEG, быстрый thinkingBudget"
+        noteRu = "Нативный v1beta • в аудите 6/6 ключей тянут gemini-3.5-flash/lite и 3.1-flash-lite"
     ),
     CLAUDE(
         id = "claude",
@@ -49,7 +49,7 @@ enum class AiProvider(
         defaultBaseUrl = "https://api.groq.com/openai/v1",
         defaultModel = "meta-llama/llama-4-scout-17b-16e-instruct",
         keyPlaceholder = "Ключ Groq (gsk_...)",
-        noteRu = "Сверхбыстрый LPU • Llama 4 Scout (зрение) и Llama 3.3 70B"
+        noteRu = "⚠️ В аудите 4/4 ключа вернули 403 — проверь через щит Tor/VPN и смотри причину в журнале"
     ),
     OPENROUTER(
         id = "openrouter",
@@ -57,9 +57,9 @@ enum class AiProvider(
         shortBadge = "OpenRouter",
         protocol = AiProtocol.OPENAI_COMPATIBLE,
         defaultBaseUrl = "https://openrouter.ai/api/v1",
-        defaultModel = "google/gemini-2.5-flash",
+        defaultModel = "openrouter/free",
         keyPlaceholder = "Ключ OpenRouter (sk-or-...)",
-        noteRu = "Агрегатор 200+ моделей (включая :free тарифы и vision)"
+        noteRu = "Каталог 460+ • сразу показаны бесплатные рабочие :free модели из аудита"
     ),
     NVIDIA(
         id = "nvidia",
@@ -67,9 +67,9 @@ enum class AiProvider(
         shortBadge = "NVIDIA",
         protocol = AiProtocol.OPENAI_COMPATIBLE,
         defaultBaseUrl = "https://integrate.api.nvidia.com/v1",
-        defaultModel = "meta/llama-3.2-90b-vision-instruct",
+        defaultModel = "nvidia/nemotron-3.5-super-vl-120b-a12b",
         keyPlaceholder = "Ключ NVIDIA (nvapi-...)",
-        noteRu = "NIM API • бесплатные тест-лимиты, Nemotron и Llama Vision"
+        noteRu = "NIM API • 14 рабочих моделей из аудита (Nemotron VL/Omni/Ultra, Kimi, Mistral)"
     ),
     CLOUDFLARE(
         id = "cloudflare",
@@ -77,10 +77,10 @@ enum class AiProvider(
         shortBadge = "Cloudflare",
         protocol = AiProtocol.OPENAI_COMPATIBLE,
         defaultBaseUrl = "https://api.cloudflare.com/client/v4",
-        defaultModel = "@cf/meta/llama-3.2-11b-vision-instruct",
+        defaultModel = "@cf/meta/llama-4-scout-17b-16e-instruct",
         keyPlaceholder = "Токен Cloudflare Workers AI",
         requiresAccountId = true,
-        noteRu = "Требует Account ID из панели Cloudflare • 10k нейронов/день"
+        noteRu = "Нужен Account ID • 14 рабочих моделей из аудита (Llama 4 Scout, GPT-OSS, GLM 4.7)"
     ),
     COHERE(
         id = "cohere",
@@ -90,7 +90,17 @@ enum class AiProvider(
         defaultBaseUrl = "https://api.cohere.ai/compatibility/v1",
         defaultModel = "command-a-03-2025",
         keyPlaceholder = "Ключ Cohere",
-        noteRu = "OpenAI-совм. шлюз Cohere • Command A / R+ / Vision"
+        noteRu = "OpenAI-совм. шлюз • 9 рабочих моделей из аудита (Command A/Vision, Aya)"
+    ),
+    GLM(
+        id = "glm",
+        displayName = "Z.AI / GLM",
+        shortBadge = "GLM",
+        protocol = AiProtocol.OPENAI_COMPATIBLE,
+        defaultBaseUrl = "https://api.z.ai/api/paas/v4",
+        defaultModel = "glm-4.7-flash",
+        keyPlaceholder = "Ключ Z.AI / GLM",
+        noteRu = "Z.AI OpenAI-совм. шлюз • нажми «Обновить» после ввода ключа (подтянет живые 13 моделей)"
     ),
     CUSTOM_OPENAI(
         id = "custom_openai",
@@ -220,11 +230,13 @@ object AiProviderCatalog {
         if (hay.contains("vision") ||
             hay.contains("-vl") ||
             hay.contains("vl-") ||
+            hay.contains("-omni") ||
             hay.contains("scout") ||
             hay.contains("maverick") ||
             hay.contains("gpt-4o") ||
             hay.contains("4o-mini") ||
             hay.contains("gemini") ||
+            hay.contains("gemma-4") ||
             hay.contains("claude-3") ||
             hay.contains("claude-4") ||
             hay.contains("sonnet-4") ||
@@ -234,16 +246,35 @@ object AiProviderCatalog {
             hay.contains("llava") ||
             hay.contains("aya-vision") ||
             hay.contains("command-a-vision") ||
+            hay.contains("glm-4v") ||
+            hay.contains("glm-4.5v") ||
+            hay.contains("glm-4.6v") ||
+            hay.contains("glm-5v") ||
+            hay.contains("mistral-small-3.1") ||
             hay.contains("image") ||
             hay.contains("multimodal")
         ) {
             return VisionSupport.YES
         }
+        if (hay.contains("gpt-oss") ||
+            hay.contains("llama-guard") ||
+            hay.contains("content-safety") ||
+            hay.contains("riva-translate") ||
+            hay.contains("command-a-translate") ||
+            hay.contains("lfm-3") ||
+            hay.contains("laguna-xs") ||
+            hay.contains("qwen2.5-coder") ||
+            hay.contains("glm-4.7") ||
+            hay.contains("glm-4.5-flash") ||
+            hay.contains("mistral-7b")
+        ) {
+            return VisionSupport.NO
+        }
         return when (provider) {
             AiProvider.GEMINI -> if (hay.contains("gemma")) VisionSupport.UNKNOWN else VisionSupport.YES
             AiProvider.CLAUDE -> VisionSupport.YES
             AiProvider.COHERE -> {
-                if (hay.contains("command-r") || hay.contains("command-a-03") || hay.contains("command-light")) {
+                if (hay.contains("command-r") || hay.contains("command-a-03") || hay.contains("command-light") || hay.contains("aya-expanse")) {
                     VisionSupport.NO
                 } else {
                     VisionSupport.UNKNOWN
@@ -257,7 +288,7 @@ object AiProviderCatalog {
                 }
             }
             AiProvider.CLOUDFLARE -> {
-                if (hay.contains("qwq") || hay.contains("llama-3.3") || hay.contains("deepseek") || hay.contains("mistral")) {
+                if (hay.contains("qwq") || hay.contains("llama-3.3") || hay.contains("deepseek") || hay.contains("granite") || hay.contains("phonellm")) {
                     VisionSupport.NO
                 } else {
                     VisionSupport.UNKNOWN
@@ -271,15 +302,139 @@ object AiProviderCatalog {
                     VisionSupport.UNKNOWN
                 }
             }
+            AiProvider.GLM -> {
+                if (hay.contains("glm-4.5") || hay.contains("glm-4.6") || hay.contains("glm-4.7") || hay.contains("glm-5")) {
+                    VisionSupport.NO
+                } else {
+                    VisionSupport.UNKNOWN
+                }
+            }
             AiProvider.CUSTOM_OPENAI -> VisionSupport.UNKNOWN
+        }
+    }
+
+    /**
+     * Filters out non-chat/non-vision noise models (TTS, transcription, music, image-gen, safety/embedding/research)
+     * so live model discovery lists models that can actually answer chat prompts.
+     */
+    fun isChatGenerationModel(provider: AiProvider, modelId: String): Boolean {
+        val low = modelId.lowercase(Locale.ROOT)
+        if (low.contains("embed") ||
+            low.contains("whisper") ||
+            low.contains("moderation") ||
+            low.contains("rerank") ||
+            low.contains("aqa") ||
+            low.contains("-tts") ||
+            low.endsWith("tts") ||
+            low.contains("transcribe") ||
+            low.contains("lyria") ||
+            low.contains("antigravity") ||
+            low.contains("deep-research") ||
+            low.contains("computer-use")
+        ) {
+            return false
+        }
+        if (provider == AiProvider.GEMINI &&
+            (low.contains("-image") || low.contains("nano-banana") || low.contains("omni-"))
+        ) {
+            return false
+        }
+        return true
+    }
+
+    /**
+     * Returns the honest list of ReasoningLevel choices actually supported by this model.
+     */
+    fun supportedReasoningLevels(provider: AiProvider, modelId: String): List<ReasoningLevel> {
+        val low = modelId.lowercase(Locale.ROOT)
+        return when {
+            provider == AiProvider.GEMINI && (low.contains("gemini-3") || low.contains("gemini-4") || low.contains("hydrogen")) ->
+                listOf(ReasoningLevel.AUTO, ReasoningLevel.OFF, ReasoningLevel.LOW, ReasoningLevel.MEDIUM, ReasoningLevel.HIGH)
+            provider == AiProvider.GEMINI && low.contains("2.5-pro") ->
+                listOf(ReasoningLevel.AUTO, ReasoningLevel.LOW, ReasoningLevel.MEDIUM, ReasoningLevel.HIGH)
+            provider == AiProvider.GEMINI && low.contains("2.5-flash") ->
+                listOf(ReasoningLevel.AUTO, ReasoningLevel.OFF, ReasoningLevel.LOW, ReasoningLevel.MEDIUM, ReasoningLevel.HIGH)
+            provider == AiProvider.CLAUDE && (low.contains("claude-3-7") || low.contains("sonnet-4") || low.contains("opus-4") || low.contains("haiku-4")) ->
+                listOf(ReasoningLevel.AUTO, ReasoningLevel.OFF, ReasoningLevel.LOW, ReasoningLevel.MEDIUM, ReasoningLevel.HIGH)
+            low.contains("gpt-oss") ||
+                low.contains("o1") ||
+                low.contains("o3") ||
+                low.contains("r1") ||
+                low.contains("qwq") ||
+                low.contains("reasoning") ||
+                low.contains("thinking") ||
+                low.contains("nemotron-3-ultra") ||
+                low.contains("glm-4.5") ||
+                low.contains("glm-4.6") ||
+                low.contains("glm-4.7") ||
+                low.contains("glm-5") ||
+                low.contains("kimi-k") ||
+                low.contains("step-5") ||
+                low.contains("inkling") ->
+                listOf(ReasoningLevel.AUTO, ReasoningLevel.OFF, ReasoningLevel.LOW, ReasoningLevel.MEDIUM, ReasoningLevel.HIGH)
+            else -> listOf(ReasoningLevel.AUTO)
+        }
+    }
+
+    /**
+     * Returns exact Russian label + real API parameter hint for a given model and ReasoningLevel.
+     */
+    fun reasoningOptionLabel(provider: AiProvider, modelId: String, level: ReasoningLevel): Pair<String, String> {
+        val low = modelId.lowercase(Locale.ROOT)
+        val supported = supportedReasoningLevels(provider, modelId)
+        if (supported.size == 1) {
+            return "Без рассуждения (Авто)" to "Эта модель отвечает напрямую, без параметра thinking"
+        }
+        return when {
+            provider == AiProvider.GEMINI && (low.contains("gemini-3") || low.contains("gemini-4") || low.contains("hydrogen")) -> when (level) {
+                ReasoningLevel.AUTO -> "Авто (быстро)" to "thinkingBudget: 0 • максимум скорости"
+                ReasoningLevel.OFF -> "Минимум (minimal)" to "thinkingLevel = minimal"
+                ReasoningLevel.LOW -> "Низкое (low)" to "thinkingLevel = low"
+                ReasoningLevel.MEDIUM -> "Среднее (medium)" to "thinkingLevel = medium"
+                ReasoningLevel.HIGH -> "Максимум (high)" to "thinkingLevel = high"
+            }
+            provider == AiProvider.GEMINI && low.contains("2.5") -> when (level) {
+                ReasoningLevel.AUTO -> "Авто (быстро)" to if (low.contains("pro")) "budget: 128" else "budget: 0 (без задержки)"
+                ReasoningLevel.OFF -> if (low.contains("pro")) "Минимум (128)" to "thinkingBudget = 128" else "Выкл (0)" to "thinkingBudget = 0"
+                ReasoningLevel.LOW -> "Низкое (1024)" to "thinkingBudget = 1024"
+                ReasoningLevel.MEDIUM -> "Среднее (4096)" to "thinkingBudget = 4096"
+                ReasoningLevel.HIGH -> "Максимум (8192)" to "thinkingBudget = 8192"
+            }
+            provider == AiProvider.CLAUDE -> when (level) {
+                ReasoningLevel.AUTO -> "Авто (без thinking)" to "Обычный быстрый ответ"
+                ReasoningLevel.OFF -> "Выкл (обычный)" to "Без блока thinking"
+                ReasoningLevel.LOW -> "Низкое (1024)" to "thinking.budget_tokens = 1024"
+                ReasoningLevel.MEDIUM -> "Среднее (4096)" to "thinking.budget_tokens = 4096"
+                ReasoningLevel.HIGH -> "Максимум (8192)" to "thinking.budget_tokens = 8192"
+            }
+            else -> when (level) {
+                ReasoningLevel.AUTO -> "Авто (по умолч.)" to "Запас 2048 ток., без принудительного effort"
+                ReasoningLevel.OFF -> "Минимум / выкл" to "Без reasoning_effort (быстро)"
+                ReasoningLevel.LOW -> "Низкое (low)" to "reasoning_effort = low"
+                ReasoningLevel.MEDIUM -> "Среднее (medium)" to "reasoning_effort = medium"
+                ReasoningLevel.HIGH -> "Максимум (high)" to "reasoning_effort = high"
+            }
         }
     }
 
     fun curatedModelsFor(provider: AiProvider): List<ByokManager.DiscoveredModel> = when (provider) {
         AiProvider.GEMINI -> listOf(
-            ByokManager.DiscoveredModel("gemini-2.5-flash", "Gemini 2.5 Flash", "Быстрая мультимодальная модель", 1_000_000, 65_536),
-            ByokManager.DiscoveredModel("gemini-2.5-pro", "Gemini 2.5 Pro", "Глубокий анализ и код", 1_000_000, 65_536),
-            ByokManager.DiscoveredModel("gemini-2.5-flash-lite", "Gemini 2.5 Flash Lite", "Сверхлёгкая и быстрая", 1_000_000, 65_536)
+            ByokManager.DiscoveredModel("gemini-3.5-flash", "Gemini 3.5 Flash • 6/6 ключей", "OK на всех 6 ключах • фото и текст", 1_000_000, 65_536),
+            ByokManager.DiscoveredModel("gemini-3.5-flash-lite", "Gemini 3.5 Flash Lite • 6/6", "OK на всех 6 ключах • сверхбыстрая", 1_000_000, 65_536),
+            ByokManager.DiscoveredModel("gemini-3-flash-preview", "Gemini 3 Flash Preview • 6/6", "OK на всех 6 ключах • thinkingLevel", 1_000_000, 65_536),
+            ByokManager.DiscoveredModel("gemini-3.1-flash-lite-preview", "Gemini 3.1 Flash Lite Prev • 6/6", "OK на всех 6 ключах", 1_000_000, 65_536),
+            ByokManager.DiscoveredModel("gemini-3.1-flash-lite", "Gemini 3.1 Flash Lite • 6/6", "OK на всех 6 ключах", 1_000_000, 65_536),
+            ByokManager.DiscoveredModel("gemini-flash-lite-latest", "Gemini Flash Lite Latest • 6/6", "OK на всех 6 ключах", 1_000_000, 65_536),
+            ByokManager.DiscoveredModel("gemma-4-31b-it", "Gemma 4 31B IT • 5/6", "OK на 5/6 ключах • открытая модель", 128_000, 8_192),
+            ByokManager.DiscoveredModel("gemma-4-26b-a4b-it", "Gemma 4 26B A4B • 4/6", "OK на 4/6 ключах • лёгкая MoE", 128_000, 8_192),
+            ByokManager.DiscoveredModel("gemini-4-hydrogen", "Gemini 4 Hydrogen • 4/6", "OK на 4/6 ключах • мощный флагман", 1_000_000, 65_536),
+            ByokManager.DiscoveredModel("gemini-3.6-flash", "Gemini 3.6 Flash • 4/6", "OK на 4/6 ключах", 1_000_000, 65_536),
+            ByokManager.DiscoveredModel("gemini-3.8-flash", "Gemini 3.8 Flash • 3/6", "OK на 3/6 ключах", 1_000_000, 65_536),
+            ByokManager.DiscoveredModel("gemini-flash-latest", "Gemini Flash Latest • 2/6", "OK на 2/6 ключах", 1_000_000, 65_536),
+            ByokManager.DiscoveredModel("gemini-2.5-flash", "Gemini 2.5 Flash • 2/6", "Работает на Бункере и Звонилке", 1_000_000, 65_536),
+            ByokManager.DiscoveredModel("gemini-2.5-flash-lite", "Gemini 2.5 Flash Lite • 2/6", "Работает на Бункере и Звонилке", 1_000_000, 65_536),
+            ByokManager.DiscoveredModel("gemini-3.7-flash", "Gemini 3.7 Flash • 1/6", "OK на Звонилке", 1_000_000, 65_536),
+            ByokManager.DiscoveredModel("gemini-robotics-er-2-preview", "Gemini Robotics ER 2 • 6/6", "OK на всех 6 ключах • геометрия/сцены", 1_000_000, 65_536)
         )
         AiProvider.CLAUDE -> listOf(
             ByokManager.DiscoveredModel("claude-3-7-sonnet-20250219", "Claude 3.7 Sonnet", "Баланс точности и зрения", 200_000, 8_192),
@@ -293,28 +448,66 @@ object AiProviderCatalog {
             ByokManager.DiscoveredModel("llama-3.1-8b-instant", "Llama 3.1 8B Instant", "Молниеносный текст", 128_000, 8_192)
         )
         AiProvider.OPENROUTER -> listOf(
-            ByokManager.DiscoveredModel("google/gemini-2.5-flash", "Gemini 2.5 Flash (OR)", "Универсальная модель с фото", 1_000_000, 65_536),
-            ByokManager.DiscoveredModel("qwen/qwen2.5-vl-72b-instruct:free", "Qwen 2.5 VL 72B (:free)", "Бесплатное зрение и OCR", 32_000, 4_096),
-            ByokManager.DiscoveredModel("meta-llama/llama-4-maverick:free", "Llama 4 Maverick (:free)", "Бесплатная мультимодальная", 128_000, 8_192),
-            ByokManager.DiscoveredModel("deepseek/deepseek-chat-v3-0324:free", "DeepSeek V3 (:free)", "Бесплатный текстовый анализ", 64_000, 8_192),
-            ByokManager.DiscoveredModel("anthropic/claude-3.7-sonnet", "Claude 3.7 Sonnet (OR)", "Через единый ключ OpenRouter", 200_000, 8_192)
+            ByokManager.DiscoveredModel("openrouter/free", "OpenRouter Free Auto", "Автовыбор рабочей бесплатной модели • OK", 128_000, 8_192),
+            ByokManager.DiscoveredModel("nvidia/nemotron-3.5-super-vl:free", "Nemotron 3.5 Super VL (:free)", "Бесплатное зрение + текст • OK 4/4", 128_000, 8_192),
+            ByokManager.DiscoveredModel("nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free", "Nemotron 3 Nano Omni (:free)", "Зрение + рассуждения • OK 4/4", 128_000, 8_192),
+            ByokManager.DiscoveredModel("nvidia/nemotron-3.5-lightning:free", "Nemotron 3.5 Lightning (:free)", "Быстрый текст • OK 4/4", 128_000, 8_192),
+            ByokManager.DiscoveredModel("nvidia/nemotron-3-ultra-550b-a55b:free", "Nemotron 3 Ultra 550B (:free)", "Мощное рассуждение • OK 4/4", 128_000, 8_192),
+            ByokManager.DiscoveredModel("meta/muse-ember-1.1:free", "Meta Muse Ember 1.1 (:free)", "OK 4/4 в аудите", 128_000, 8_192),
+            ByokManager.DiscoveredModel("recursive/flint-v1.1:free", "Recursive Flint v1.1 (:free)", "OK 4/4 в аудите", 128_000, 8_192),
+            ByokManager.DiscoveredModel("~recursive/flint-latest:free", "Recursive Flint Latest (:free)", "OK 4/4 в аудите", 128_000, 8_192),
+            ByokManager.DiscoveredModel("liquid/lfm-3-1.7b:free", "Liquid LFM 3 1.7B (:free)", "Ультралёгкая текстовая • OK 4/4", 64_000, 4_096)
         )
         AiProvider.NVIDIA -> listOf(
-            ByokManager.DiscoveredModel("meta/llama-3.2-90b-vision-instruct", "Llama 3.2 90B Vision (NIM)", "Распознавание фото и текста", 128_000, 4_096),
-            ByokManager.DiscoveredModel("meta/llama-3.3-70b-instruct", "Llama 3.3 70B (NIM)", "Быстрый текстовый анализ", 128_000, 4_096),
-            ByokManager.DiscoveredModel("nvidia/llama-3.1-nemotron-ultra-253b-v1", "Nemotron Ultra 253B", "Глубокое рассуждение", 128_000, 4_096),
-            ByokManager.DiscoveredModel("qwen/qwen2.5-vl-7b-instruct", "Qwen 2.5 VL 7B (NIM)", "Лёгкий OCR и детали фото", 32_000, 4_096)
+            ByokManager.DiscoveredModel("nvidia/nemotron-3.5-super-vl-120b-a12b", "Nemotron 3.5 Super VL 120B", "Vision • OK в аудите", 128_000, 4_096),
+            ByokManager.DiscoveredModel("nvidia/nemotron-3-nano-omni-30b-a3b-reasoning", "Nemotron 3 Nano Omni Reasoning", "Vision + рассуждения • OK в аудите", 128_000, 4_096),
+            ByokManager.DiscoveredModel("nvidia/nemotron-3.5-lightning-30b-a3b", "Nemotron 3.5 Lightning 30B", "Быстрая • OK в аудите", 128_000, 4_096),
+            ByokManager.DiscoveredModel("nvidia/nemotron-3-ultra-550b-a55b", "Nemotron 3 Ultra 550B", "Тяжёлое рассуждение • OK в аудите", 128_000, 4_096),
+            ByokManager.DiscoveredModel("moonshotai/kimi-k3.1-pro", "Kimi K3.1 Pro", "Сильный анализ • OK в аудите", 128_000, 8_192),
+            ByokManager.DiscoveredModel("mistralai/mistral-large-4-1t-a52b", "Mistral Large 4 1T", "Флагман Mistral • OK в аудите", 128_000, 8_192),
+            ByokManager.DiscoveredModel("minimaxai/minimax-m3.1-flash", "MiniMax M3.1 Flash", "Быстрая • OK в аудите", 128_000, 8_192),
+            ByokManager.DiscoveredModel("stepfun-ai/step-5-preview", "Step 5 Preview", "Рассуждения • OK в аудите", 128_000, 8_192),
+            ByokManager.DiscoveredModel("thinkingmachines/inkling-2-mini", "Inkling 2 Mini", "Компактное рассуждение • OK", 128_000, 4_096),
+            ByokManager.DiscoveredModel("thinkingmachines/inkling-2-small", "Inkling 2 Small", "Рассуждение • OK", 128_000, 4_096),
+            ByokManager.DiscoveredModel("nvidia/nemotron-3.5-bolt-e4b", "Nemotron 3.5 Bolt E4B", "Ультрабыстрая • OK", 64_000, 4_096),
+            ByokManager.DiscoveredModel("nvidia/riva-translate-4b-instruct-v2", "Riva Translate 4B v2", "Перевод • OK", 32_000, 4_096),
+            ByokManager.DiscoveredModel("poolside/laguna-xs-2.1", "Poolside Laguna XS 2.1", "Код/текст • OK", 64_000, 4_096),
+            ByokManager.DiscoveredModel("nvidia/nemotron-3.5-content-safety", "Nemotron Content Safety", "Проверка контента • OK", 32_000, 2_048)
         )
         AiProvider.CLOUDFLARE -> listOf(
-            ByokManager.DiscoveredModel("@cf/meta/llama-3.2-11b-vision-instruct", "Llama 3.2 11B Vision (CF)", "Анализ фото на edge Cloudflare", 128_000, 4_096),
-            ByokManager.DiscoveredModel("@cf/meta/llama-3.3-70b-instruct-fp8-fast", "Llama 3.3 70B FP8 Fast", "Текстовый разбор и отчёты", 24_000, 4_096),
-            ByokManager.DiscoveredModel("@cf/qwen/qwq-32b", "Qwen QwQ 32B (CF)", "Логика и аудит текста", 24_000, 4_096)
+            ByokManager.DiscoveredModel("@cf/meta/llama-4-scout-17b-16e-instruct", "Llama 4 Scout 17B (Vision)", "Vision + текст • OK в аудите", 128_000, 4_096),
+            ByokManager.DiscoveredModel("@cf/meta/llama-3.3-70b-instruct-fp8-fast", "Llama 3.3 70B FP8 Fast", "Быстрый текст • OK в аудите", 24_000, 4_096),
+            ByokManager.DiscoveredModel("@cf/openai/gpt-oss-120b", "GPT-OSS 120B (CF)", "Мощное рассуждение • OK", 128_000, 8_192),
+            ByokManager.DiscoveredModel("@cf/openai/gpt-oss-20b", "GPT-OSS 20B (CF)", "Быстрое рассуждение • OK", 128_000, 4_096),
+            ByokManager.DiscoveredModel("@cf/zai-org/glm-4.7-flash", "GLM 4.7 Flash (CF)", "Бесплатный GLM на edge • OK", 128_000, 4_096),
+            ByokManager.DiscoveredModel("@cf/google/gemma-4-26b-a4b-it", "Gemma 4 26B A4B (CF)", "Vision/мультимодал • OK", 128_000, 4_096),
+            ByokManager.DiscoveredModel("@cf/mistralai/mistral-small-3.1-24b-instruct", "Mistral Small 3.1 24B (CF)", "Vision • OK", 128_000, 4_096),
+            ByokManager.DiscoveredModel("@cf/qwen/qwen3.8-27b", "Qwen 3.8 27B (CF)", "Сильный текст • OK", 64_000, 4_096),
+            ByokManager.DiscoveredModel("@cf/qwen/qwen2.5-coder-32b-instruct", "Qwen 2.5 Coder 32B (CF)", "Код/скрипты • OK", 32_000, 4_096),
+            ByokManager.DiscoveredModel("@cf/aisingapore/gemma-sea-lion-v4-27b-it", "Gemma Sea-Lion v4 27B", "OK в аудите", 32_000, 4_096),
+            ByokManager.DiscoveredModel("@cf/ibm-granite/granite-4.0-h-micro", "IBM Granite 4.0 Micro", "Лёгкий текст • OK", 32_000, 4_096),
+            ByokManager.DiscoveredModel("@cf/mistral/mistral-7b-instruct-v0.2-lora", "Mistral 7B Instruct v0.2", "OK в аудите", 32_000, 4_096),
+            ByokManager.DiscoveredModel("@cf/daily-co/phonellm-mini-alpha-2", "PhoneLLM Mini Alpha 2", "Быстрые короткие ответы • OK", 16_000, 2_048),
+            ByokManager.DiscoveredModel("@cf/meta/llama-guard-3-8b", "Llama Guard 3 8B", "Фильтр безопасности • OK", 16_000, 2_048)
         )
         AiProvider.COHERE -> listOf(
-            ByokManager.DiscoveredModel("command-a-03-2025", "Command A (03-2025)", "Флагман Cohere • текст и анализ", 256_000, 8_192),
-            ByokManager.DiscoveredModel("command-a-vision-07-2025", "Command A Vision", "Мультимодальная модель Cohere", 128_000, 8_192),
-            ByokManager.DiscoveredModel("command-r-plus-08-2024", "Command R+ (08-2024)", "Точный текстовый разбор", 128_000, 4_096),
-            ByokManager.DiscoveredModel("command-r-08-2024", "Command R (08-2024)", "Быстрый текст и сводки", 128_000, 4_096)
+            ByokManager.DiscoveredModel("command-a-03-2025", "Command A (03-2025)", "Флагман текста • OK в аудите", 256_000, 8_192),
+            ByokManager.DiscoveredModel("command-a-vision-07-2025", "Command A Vision", "Vision + OCR • OK в аудите", 128_000, 8_192),
+            ByokManager.DiscoveredModel("c4ai-aya-vision-32b", "Aya Vision 32B", "Мультиязычный Vision • OK", 16_000, 4_096),
+            ByokManager.DiscoveredModel("c4ai-aya-expanse-32b", "Aya Expanse 32B", "Сильный мультиязычный текст • OK", 128_000, 4_096),
+            ByokManager.DiscoveredModel("command-a-translate-08-2025", "Command A Translate", "Точный перевод • OK", 16_000, 4_096),
+            ByokManager.DiscoveredModel("command-r-plus-08-2024", "Command R+ (08-2024)", "Точный текстовый разбор • OK", 128_000, 4_096),
+            ByokManager.DiscoveredModel("command-r-08-2024", "Command R (08-2024)", "Быстрый текст • OK", 128_000, 4_096),
+            ByokManager.DiscoveredModel("command-r7b-12-2024", "Command R7B (12-2024)", "Сверхлёгкая • OK", 128_000, 4_096),
+            ByokManager.DiscoveredModel("command-r7b-arabic-02-2025", "Command R7B Arabic", "OK в аудите", 128_000, 4_096)
+        )
+        AiProvider.GLM -> listOf(
+            ByokManager.DiscoveredModel("glm-4.7-flash", "GLM 4.7 Flash (Free)", "Бесплатная быстрая • рассуждения", 128_000, 8_192),
+            ByokManager.DiscoveredModel("glm-4.6v-flash", "GLM 4.6V Flash (Vision)", "Бесплатное зрение и OCR", 128_000, 8_192),
+            ByokManager.DiscoveredModel("glm-4.7", "GLM 4.7", "Флагман Z.AI • гибридное мышление", 128_000, 8_192),
+            ByokManager.DiscoveredModel("glm-4.5v", "GLM 4.5V (Vision)", "Мультимодальный разбор", 64_000, 8_192),
+            ByokManager.DiscoveredModel("glm-4.5-flash", "GLM 4.5 Flash", "Лёгкий резерв", 128_000, 8_192),
+            ByokManager.DiscoveredModel("glm-4.5", "GLM 4.5", "Текстовый флагман", 128_000, 8_192)
         )
         AiProvider.CUSTOM_OPENAI -> listOf(
             ByokManager.DiscoveredModel("gpt-4o-mini", "GPT-4o Mini / Default", "Стандартная OpenAI-совместимая", 128_000, 16_384),
@@ -382,6 +575,17 @@ object AiProviderCatalog {
         return when (provider) {
             AiProvider.CLOUDFLARE -> resolveCloudflareOpenAiBaseUrl(rawUrl)
             AiProvider.CUSTOM_OPENAI -> validateAndNormalizeBaseUrl(rawUrl)
+            AiProvider.GLM -> {
+                if (rawUrl.isBlank()) return Result.success(provider.defaultBaseUrl)
+                val normalized = validateAndNormalizeBaseUrl(rawUrl).getOrElse { return Result.failure(it) }
+                val actualHost = try { URI(normalized).host?.lowercase(Locale.ROOT).orEmpty() } catch (_: Exception) { "" }
+                val isLoopback = actualHost == "127.0.0.1" || actualHost == "localhost" || actualHost == "::1" || actualHost == "[::1]"
+                if (actualHost != "api.z.ai" && actualHost != "open.bigmodel.cn" && !isLoopback) {
+                    Result.failure(IllegalArgumentException("Ключ GLM привязан к api.z.ai / open.bigmodel.cn (отклонён хост $actualHost)"))
+                } else {
+                    Result.success(normalized)
+                }
+            }
             else -> {
                 if (rawUrl.isBlank()) return Result.success(provider.defaultBaseUrl)
                 val normalized = validateAndNormalizeBaseUrl(rawUrl).getOrElse { return Result.failure(it) }

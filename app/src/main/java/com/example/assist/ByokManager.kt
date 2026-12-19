@@ -50,7 +50,7 @@ object ByokManager {
     private const val KEY_POOL_VERSION = 2
     private const val AES_GCM = "AES/GCM/NoPadding"
 
-    const val DEFAULT_MODEL_FALLBACK = "gemini-2.5-flash"
+    const val DEFAULT_MODEL_FALLBACK = "gemini-3.5-flash"
     const val DEFAULT_TOR_HOST = "127.0.0.1"
     const val DEFAULT_TOR_PORT = 9050
 

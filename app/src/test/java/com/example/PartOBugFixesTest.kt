@@ -336,6 +336,8 @@ class PartOBugFixesTest {
 
         composeTestRule.onNodeWithText("⚡ Termux и Скрипты").performClick()
         composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("settings_termux_cmds_header").performScrollTo().performClick()
+        composeTestRule.waitForIdle()
         composeTestRule.onAllNodesWithText("-p ${context.packageName}", substring = true)[0]
             .performScrollTo()
             .assertIsDisplayed()

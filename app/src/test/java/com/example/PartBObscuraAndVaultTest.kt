@@ -370,7 +370,7 @@ class PartBObscuraAndVaultTest {
         composeTestRule.waitForIdle()
 
         composeTestRule.onNodeWithText("ЦЕНТР УПРАВЛЕНИЯ ZVER").assertIsDisplayed()
-        composeTestRule.onNodeWithText("1Б. КАЧЕСТВО ФОТО, УМНЫЙ ЗУМ И ЗЕБРА (PRO)").assertIsDisplayed()
+        composeTestRule.onNodeWithText("1Б. КАЧЕСТВО, ЗУМ И ЗЕБРА").assertIsDisplayed()
         composeTestRule.onNodeWithTag("settings_close_button").assertIsDisplayed().assertHeightIsAtLeast(48.dp)
     }
 }

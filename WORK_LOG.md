@@ -674,3 +674,61 @@
 - **Debug сборка (`compile_applet`):** `BUILD VERIFIED`.
 - **На физическом устройстве Redmi 13C (`23108RN04Y`, Android 15 / HyperOS 2.0):** живой Tor SOCKS5 (`127.0.0.1:9050`), VPN-туннель, диагностика 4 ключей Groq и реальные вызовы Cohere/Cloudflare — `UNVERIFIED` до проверки на устройстве.
 
+---
+
+## 2026-12-19 — Часть 4Б (Part W: Z.AI/GLM, реальные списки бесплатных моделей из аудита, фильтр шума и умные треугольные списки)
+
+### 1. Реализованные изменения
+- **`AiProviderSpec.kt`:**
+  - Добавлен провайдер `AiProvider.GLM` (`https://api.z.ai/api/paas/v4`, разрешён `open.bigmodel.cn` и loopback, дефолт `glm-4.7-flash`, Vision `glm-4.6v-flash`).
+  - Обновлены кураторские списки строго по живому аудиту `~/tank_full_audit.py`: `GEMINI` (16 рабочих, `gemini-3.5-flash` 6/6 по умолчанию), `OPENROUTER` (9 `:free` OK), `NVIDIA` (14 OK), `CLOUDFLARE` (14 OK, `@cf/meta/llama-3.3-70b-instruct-fp8-fast` сохранён на индексе 1), `COHERE` (9 OK), `GLM` (6 моделей). В `GROQ.noteRu` добавлено честное предупреждение про 4/4 HTTP 403; Requesty (0 бесплатных моделей) не добавлялся.
+  - Добавлен общий фильтр чата `isChatGenerationModel(provider, modelId)` (отсекает `tts`, `transcribe`, `image`, `lyria`, `antigravity`, `deep-research`, `computer-use`, `embedding`, `whisper`, `moderation`, `rerank`, `aqa`, Gemini `nano-banana`/`omni-`).
+  - Расширен `inferVisionSupport(...)` (`-omni`, `gemma-4`, `glm-4v/4.5v/4.6v/5v`, `mistral-small-3.1` и текстовые исключения).
+  - Добавлены `supportedReasoningLevels(provider, modelId)` и `reasoningOptionLabel(provider, modelId, level)` с честными уровнями API (`minimal`/`low`/`medium`/`high` для Gemini 3/4, без `OFF` для Gemini 2.5 Pro, `budget` для Gemini 2.5/Claude, `reasoning_effort` для reasoning-моделей и единственный `AUTO` «Без рассуждения» для прямых моделей).
+- **`GeminiByokClient.kt`, `MultiProviderAiClient.kt`, `ByokManager.kt`:**
+  - Подключён `AiProviderCatalog.isChatGenerationModel(...)` при живом обновлении `/models`; обновлён `DEFAULT_MODEL_FALLBACK = "gemini-3.5-flash"`; расширены `isThinkingStyleModel(...)` и `modelScore(...)` под свежие бесплатные модели.
+- **`VikaProviderControls.kt`, `VikaAiSheet.kt`, `VikaAiTabs.kt`, `VikaEngineSheet.kt`:**
+  - `allKeyPoolCountsFlow` прокинут в `VikaTasksTabContent`, `VikaKeysModelsTabContent` и `VikaEngineSheet`: `ProviderTriangleDropdown` сортирует настроенные провайдеры с ключами наверх, показывает точный счётчик `"🔑 N кл. в пуле"` и подсказку Groq 403.
+  - В `ModelTriangleDropdown` добавлен заголовок со счётчиком моделей и бейдж `FREE`; расширен чип-фильтр `FREE` в `VikaKeysModelsTabContent`.
+  - В `ReasoningTriangleDropdown` передаются `activeProvider` и `selectedModel`: показываются только реально поддерживаемые уровни выбранной модели (и `"Думка: нет"` для не-thinking моделей).
+- **Тесты (`PartWFreeModelsAndGlmTest.kt`, новый файл):**
+  - Добавлено 7 JVM/Robolectric-тестов (привязка URL/Vision для GLM, сверка списков и индексов аудита, фильтр шума `isChatGenerationModel`, честные `supportedReasoningLevels`/`reasoningOptionLabel`, UI `ProviderTriangleDropdown`, `ModelTriangleDropdown`, `ReasoningTriangleDropdown`).
+
+### 2. Верификация Части 4Б (Part W)
+- **Локальные тесты (`./gradlew :app:testDebugUnitTest`):** `TEST VERIFIED` — **`CLASSES=40 TESTS=219 FAILURES=0 ERRORS=0 SKIPPED=0`**.
+- **Release R8 сборка (`./gradlew :app:minifyReleaseWithR8`):** `BUILD VERIFIED` (`BUILD SUCCESSFUL`).
+- **Аудит DEX Release (`dexdump -d` по `classes.dex`):** `TOTAL_METHODS=51900 MAX_REGS=241 HIGH_REG_METHODS_GE_256=0`.
+- **Debug сборка (`compile_applet`):** `BUILD VERIFIED` (`Build succeeded - the applet is compiled`).
+- **На физическом устройстве Redmi 13C (`23108RN04Y`, Android 15 / HyperOS 2.0):** живое обновление 13 моделей GLM через `/models`, диагностика 403 на Groq через Tor/VPN и полевой чеклист Части 5 — `UNVERIFIED` до проверки на устройстве.
+
+---
+
+## 2026-12-19 — Часть 5 (Part X: Аудит всего UI, компактные кнопки, кружки `?`, сворачиваемые блоки `▼`/`▶` и тесты по приложению)
+
+### 1. Реализованные изменения
+- **`ZverUiWidgets.kt` (новый файл):**
+  - Вынесены переиспользуемые элементы, не раздувающие DEX-регистры диалогов: `CompactInfoHelpButton` (круглая кнопка `?` `22.dp` внутри `>= 48.dp` зоны нажатия, открывает тёмный `AlertDialog` с `SelectionContainer`), `CollapsibleSectionCard` (`▼`/`▶` сворачиваемый блок с бейджем, заголовком `>= 48.dp` и встроенной `?`), `CompactPillButton` (аккуратная пилюля `30–36dp` в зоне `>= 48.dp`) и `CompactSectionHeaderRow`.
+- **`GhostSettingsDialog.kt`:**
+  - Вкладка `SECURITY_CODECS`: секции `1`, `1Б`, `2`, `3`, `4`, `5` переведены в `CollapsibleSectionCard` (секции `1`, `1Б`, `2` раскрыты по умолчанию с чистым внешним видом; длинные пояснения убраны в `?`; секции `3`, `4`, `5` стартуют свёрнутыми, `5` раскрывается автоматически при наличии краш-лога).
+  - Вкладка `MODES_GUIDE`: 9 массивных карточек режимов переведены в компактные сворачиваемые строки `▶/▼` с короткой пилюлей `"ВКЛ"`.
+  - Вкладка `TERMUX_AUTOMATION`: заголовок с `?`, блок из 6 команд для Termux/ADB свёрнут в `CollapsibleSectionCard`; укорочены подписи кнопок (`"ЗАКРЫТЬ"`, `"3 ПИН"`, `"🧪 ПРОВЕРКА"`, `"🧹 ОЧИСТИТЬ ZverClean"`).
+- **`VikaAiTabs.kt` и `VikaEngineSheet.kt`:**
+  - Длинные описания провайдера, канала TLS/Tor, списка моделей, глубины рассуждения, утечки домена/IP оператору и пустого пула перенесены в `?`.
+  - Секции `3. РОЛЬ И ИНСТРУКЦИЯ`, `4. СЕТЕВОЙ ЖУРНАЛ` (`VikaAiTabs`) и `АВТО-КАСКАД` (`VikaEngineSheet`) сделаны сворачиваемыми (`CollapsibleSectionCard`, по умолчанию свёрнуты, форма добавления ключа в пул и главные списки провайдер/модель/рассуждение остаются сразу доступными); укорочены кнопки (`"СОХРАНИТЬ"`, `"🔌 ПРОКСИ"`, `"ДОБАВИТЬ"`).
+- **`GhostVaultListTabs.kt` и `CameraToolsBottomSheet.kt`:**
+  - В `GhostVaultListTabs`: исправлены тач-таргеты вкладок `.GCF`/`ОЗУ`/`МОНОЛИТ` (`< 48.dp` -> `CompactPillButton` `>= 48.dp`), добавлен `?` в баннер монолита и сокращена кнопка `"СБРОС МОНОЛИТА"`.
+  - В `CameraToolsBottomSheet`: добавлены `?` в заголовки «Анализ и спецрежимы» и «Скрытность и защита», укорочена подпись кнопки `"Шредер сейфа"`.
+- **`PcbLabDialog.kt`:**
+  - Три широкие горизонтальные полосы выбора цветовых полос резистора заменены тремя компактными треугольными выпадающими списками `BandDropdownSelector` в одну строку; исправлен тач-таргет `"КОПИЯ OCR"` (`48.dp`); укорочены кнопки `"📸 СНЯТЬ ПЛАТУ"` и `"В СЕЙФ"`.
+- **`StegoCarrierDialog.kt`, `SecretSplitDialog.kt` и `SelfTestDialog.kt`:**
+  - Исправлены тач-таргеты `< 48.dp` в `StegoCarrierDialog` (`stego_mode_embed`/`extract`, `stego_pick_external_btn`, `TextButton`) и `SecretSplitDialog` (`split_mode_create`/`combine`, схемы `2 из 3`..`3 из 5`); пояснения убраны под `?`; в `StegoCarrierDialog` добавлено зануление `passChars.fill('\u0000')` во все блоки `finally`; укорочены кнопки (`"🔒 ЗАШИТЬ"`, `"ИЗВЛЕЧЬ"`, `"📁 ВЫБРАТЬ PNG"`, `"РАЗБИТЬ (K/N)"`).
+  - В `SelfTestDialog`: подробное техническое поле `detail` в каждой карточке проверки свёрнуто по умолчанию и раскрывается по нажатию (`▼/▶`, при `FAIL` — раскрыто сразу), а нижние кнопки сокращены до `"📌 ЭТАЛОН"`, `"🧪 ПЕСОЧНИЦА"`, `"КОПИЯ"`, `"ПОВТОР"`.
+- **Тесты (`PartXUiCompactionAndHelpTest.kt` + адаптация `PartB`/`PartG`/`PartO`):**
+  - Добавлено 10 Robolectric UI/доступность-тестов (`CompactInfoHelpButton`, `CollapsibleSectionCard`, `CompactPillButton`, `GhostSettingsDialog`, `PcbLabDialog`, `StegoCarrierDialog`, `SecretSplitDialog`, `SelfTestDialog`, `VikaEngineSheet`, `VaultContourTabsRow`).
+
+### 2. Верификация Части 5 (Part X)
+- **Локальные тесты (`./gradlew :app:testDebugUnitTest`):** `TEST VERIFIED` — **`CLASSES=41 TESTS=229 FAILURES=0 ERRORS=0 SKIPPED=0`**.
+- **Release R8 сборка (`./gradlew :app:minifyReleaseWithR8`):** `BUILD VERIFIED` (`BUILD SUCCESSFUL`).
+- **Аудит DEX Release (`dexdump -d` по `classes.dex`):** `TOTAL_METHODS=51900 MAX_REGS=241 HIGH_REG_METHODS_GE_256=0`.
+- **Debug сборка (`compile_applet`):** `BUILD VERIFIED` (`Build succeeded - the applet is compiled`).
+- **На физическом устройстве Redmi 13C (`23108RN04Y`, Android 15 / HyperOS 2.0):** живая визуальная оценка плотности экранов, открывания `?`-справок и скролла на экране 360dp — `UNVERIFIED` до проверки на устройстве.

@@ -99,6 +99,7 @@ fun VikaAiSheet(
     val transportConfig by ByokManager.transportConfigFlow.collectAsState()
     val contextMemoryEnabled by ByokManager.contextMemoryEnabledFlow.collectAsState()
     val keyPoolSummaries by ByokManager.keyPoolSummariesFlow.collectAsState()
+    val allKeyPoolCounts by ByokManager.allKeyPoolCountsFlow.collectAsState()
     val providerRoutePolicies by ByokManager.providerRoutePoliciesFlow.collectAsState()
     val cascadeConfig by ByokManager.cascadeConfigFlow.collectAsState()
     var showEngineSheet by remember { mutableStateOf(false) }
@@ -974,6 +975,7 @@ fun VikaAiSheet(
                             context = context,
                             activeProvider = activeProvider,
                             configuredProviders = configuredProviders,
+                            keyCounts = allKeyPoolCounts,
                             selectedModel = selectedModel,
                             discoveredModels = discoveredModels,
                             activeRole = activeRole,
@@ -1076,6 +1078,7 @@ fun VikaAiSheet(
                             context = context,
                             activeProvider = activeProvider,
                             configuredProviders = configuredProviders,
+                            keyCounts = allKeyPoolCounts,
                             providerEndpoint = providerEndpoint,
                             activeRole = activeRole,
                             reasoningLevel = reasoningLevel,
@@ -1125,6 +1128,7 @@ fun VikaAiSheet(
             context = context,
             activeProvider = activeProvider,
             configuredProviders = configuredProviders,
+            keyCounts = allKeyPoolCounts,
             keyPool = keyPoolSummaries,
             providerRoutePolicies = providerRoutePolicies,
             cascadeConfig = cascadeConfig,
