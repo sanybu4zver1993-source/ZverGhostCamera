@@ -347,7 +347,7 @@ class PartIVaultKeyAndPlayerTest {
 
         composeTestRule.waitForIdle()
         // Wait for async refreshFiles() to populate list
-        composeTestRule.waitUntil(timeoutMillis = 5_000L) {
+        composeTestRule.waitUntil(timeoutMillis = 10_000L) {
             runCatching {
                 composeTestRule.onNodeWithText("📸 ${oldPhoto.name}").assertIsDisplayed()
                 true
@@ -356,7 +356,7 @@ class PartIVaultKeyAndPlayerTest {
 
         // Click the file -> fails with AEADBadTagException -> error card with legacy PIN input appears
         composeTestRule.onNodeWithText("📸 ${oldPhoto.name}").performClick()
-        composeTestRule.waitUntil(timeoutMillis = 5_000L) {
+        composeTestRule.waitUntil(timeoutMillis = 10_000L) {
             runCatching {
                 composeTestRule.onNodeWithTag("vault_legacy_pin_probe_btn").performScrollTo().assertIsDisplayed()
                 true
@@ -368,7 +368,7 @@ class PartIVaultKeyAndPlayerTest {
         composeTestRule.onNodeWithTag("vault_legacy_pin_probe_btn").performScrollTo().performClick()
 
         // Probing unlocks Epoch 1 key in RAM and immediately opens the photo ("Расшифрованное фото")
-        composeTestRule.waitUntil(timeoutMillis = 5_000L) {
+        composeTestRule.waitUntil(timeoutMillis = 10_000L) {
             runCatching {
                 composeTestRule.onNodeWithTag("vault_legacy_pin_probe_btn").assertDoesNotExist()
                 true

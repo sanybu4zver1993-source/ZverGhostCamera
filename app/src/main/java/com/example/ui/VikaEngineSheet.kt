@@ -225,7 +225,14 @@ internal fun VikaEngineSheet(
                                     color = shieldColor,
                                     fontFamily = FontFamily.Monospace,
                                     fontWeight = FontWeight.Bold,
-                                    fontSize = 11.sp
+                                    fontSize = 11.sp,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                CompactInfoHelpButton(
+                                    title = "Сотовый оператор, VPN и Tor",
+                                    body = "Без VPN или Tor сотовый оператор видит IP и домен сервера API (non-root Android не перехватывает ядро модема). Режимы «Tor жёстко» и «VPN/Tor» блокируют отправку (fail-closed), если туннель упал.",
+                                    accent = shieldColor,
+                                    testTag = "vika_engine_shield_help_btn"
                                 )
                                 IconButton(
                                     onClick = { runShieldProbe() },
@@ -256,12 +263,6 @@ internal fun VikaEngineSheet(
                                     color = shieldColor
                                 )
                             }
-                            Text(
-                                text = "Без VPN или Tor сотовый оператор видит IP и домен сервера. Режимы «Tor жёстко» и «VPN/Tor» блокируют отправку, если туннель упал.",
-                                color = EngMuted,
-                                fontSize = 10.sp,
-                                lineHeight = 14.sp
-                            )
                         }
                     }
 
@@ -312,16 +313,16 @@ internal fun VikaEngineSheet(
                     HorizontalDivider(color = EngBorder)
 
                     // Multi-key pool list
-                    Text(
-                        text = "ПУЛ КЛЮЧЕЙ ${activeProvider.shortBadge.uppercase()} (${keyPool.size})",
-                        color = EngGreen,
-                        fontFamily = FontFamily.Monospace,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 11.sp
+                    CompactSectionHeaderRow(
+                        title = "ПУЛ КЛЮЧЕЙ ${activeProvider.shortBadge.uppercase()} (${keyPool.size})",
+                        accent = EngGreen,
+                        helpTitle = "Мультиключевой пул ${activeProvider.shortBadge}",
+                        helpBody = "Добавь 1 или несколько ключей ниже. При ошибке 429 (лимит) запросы будут автоматически переключаться на следующий доступный ключ с учётом Retry-After.",
+                        helpTestTag = "vika_engine_pool_help_btn"
                     )
                     if (keyPool.isEmpty()) {
                         Text(
-                            text = "Ключи для ${activeProvider.shortBadge} ещё не добавлены. Добавь 1 или несколько ниже — при 429 они будут ротироваться автоматически.",
+                            text = "Ключей пока нет — добавь ниже.",
                             color = EngMuted,
                             fontSize = 10.sp
                         )
@@ -460,69 +461,75 @@ internal fun VikaEngineSheet(
                             ) {
                                 Icon(Icons.Default.Add, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text("ДОБАВИТЬ В ПУЛ", color = Color.White, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                                Text("ДОБАВИТЬ", color = Color.White, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 11.sp)
                             }
                         }
                     }
 
                     HorizontalDivider(color = EngBorder)
 
-                    // Smart Cascade controls
-                    Text(
-                        text = "АВТО-КАСКАД (МАКС. 3 ПОПЫТКИ)",
-                        color = EngGreen,
-                        fontFamily = FontFamily.Monospace,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 11.sp
-                    )
-                    EngineSwitchRow(
-                        title = "Авто-смена ключей при 429",
-                        subtitle = "Уважает Retry-After; щит связи никогда не обходит.",
-                        checked = cascadeConfig.enabled,
-                        testTag = "vika_cascade_enabled_toggle"
+                    // Smart Cascade controls (collapsed by default)
+                    CollapsibleSectionCard(
+                        title = "АВТО-КАСКАД",
+                        badgeText = if (cascadeConfig.enabled) "ВКЛ (${cascadeConfig.maxAttempts})" else "ВЫКЛ",
+                        badgeColor = if (cascadeConfig.enabled) EngGreen else EngMuted,
+                        accent = EngGreen,
+                        borderColor = EngBorder,
+                        containerColor = EngCard,
+                        initiallyExpanded = false,
+                        helpTitle = "Правила умного каскада",
+                        helpBody = "Максимум 3 попытки (30с direct / 50с Tor). Уважает Retry-After и никогда не обходит щит связи. Переключение на резервного провайдера для фото разрешено только на явно выбранные модели с Vision.",
+                        headerTestTag = "vika_engine_cascade_header"
                     ) {
-                        ByokManager.saveCascadeConfig(context, cascadeConfig.copy(enabled = it))
-                    }
-                    EngineSwitchRow(
-                        title = "Резервный провайдер для текста",
-                        subtitle = "Если пул основного исчерпан, пробует разрешённых ниже.",
-                        checked = cascadeConfig.allowCrossProviderFallback,
-                        testTag = "vika_cascade_cross_provider_toggle"
-                    ) {
-                        ByokManager.saveCascadeConfig(context, cascadeConfig.copy(allowCrossProviderFallback = it))
-                    }
-                    EngineSwitchRow(
-                        title = "Резервный провайдер для фото",
-                        subtitle = "По умолчанию ВЫКЛ. Разрешает отправку кадра только отмеченным провайдерам с Vision.",
-                        checked = cascadeConfig.allowVisionCrossProviderFallback,
-                        testTag = "vika_cascade_vision_fallback_toggle"
-                    ) {
-                        ByokManager.saveCascadeConfig(context, cascadeConfig.copy(allowVisionCrossProviderFallback = it))
-                    }
-
-                    if (cascadeConfig.allowCrossProviderFallback) {
-                        Text(
-                            text = "РАЗРЕШЁННЫЕ РЕЗЕРВНЫЕ ПРОВАЙДЕРЫ:",
-                            color = EngMuted,
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 9.sp
-                        )
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(5.dp),
-                            verticalArrangement = Arrangement.spacedBy(5.dp)
+                        EngineSwitchRow(
+                            title = "Авто-смена ключей при 429",
+                            subtitle = "Уважает Retry-After; щит связи никогда не обходит.",
+                            checked = cascadeConfig.enabled,
+                            testTag = "vika_cascade_enabled_toggle"
                         ) {
-                            AiProvider.values().forEach { p ->
-                                val isAllowed = cascadeConfig.allowedFallbackProviders.contains(p)
-                                EngineChip(
-                                    label = p.shortBadge,
-                                    selected = isAllowed,
-                                    accent = EngGreen,
-                                    modifier = Modifier.testTag("vika_cascade_allow_${p.id}")
-                                ) {
-                                    val next = cascadeConfig.allowedFallbackProviders.toMutableSet().apply {
-                                        if (isAllowed) remove(p) else add(p)
+                            ByokManager.saveCascadeConfig(context, cascadeConfig.copy(enabled = it))
+                        }
+                        EngineSwitchRow(
+                            title = "Резервный провайдер для текста",
+                            subtitle = "Если пул основного исчерпан, пробует разрешённых ниже.",
+                            checked = cascadeConfig.allowCrossProviderFallback,
+                            testTag = "vika_cascade_cross_provider_toggle"
+                        ) {
+                            ByokManager.saveCascadeConfig(context, cascadeConfig.copy(allowCrossProviderFallback = it))
+                        }
+                        EngineSwitchRow(
+                            title = "Резервный провайдер для фото",
+                            subtitle = "По умолчанию ВЫКЛ. Разрешает отправку кадра только отмеченным провайдерам с Vision.",
+                            checked = cascadeConfig.allowVisionCrossProviderFallback,
+                            testTag = "vika_cascade_vision_fallback_toggle"
+                        ) {
+                            ByokManager.saveCascadeConfig(context, cascadeConfig.copy(allowVisionCrossProviderFallback = it))
+                        }
+
+                        if (cascadeConfig.allowCrossProviderFallback) {
+                            Text(
+                                text = "РАЗРЕШЁННЫЕ РЕЗЕРВНЫЕ ПРОВАЙДЕРЫ:",
+                                color = EngMuted,
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 9.sp
+                            )
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                verticalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                AiProvider.values().forEach { p ->
+                                    val isAllowed = cascadeConfig.allowedFallbackProviders.contains(p)
+                                    EngineChip(
+                                        label = p.shortBadge,
+                                        selected = isAllowed,
+                                        accent = EngGreen,
+                                        modifier = Modifier.testTag("vika_cascade_allow_${p.id}")
+                                    ) {
+                                        val next = cascadeConfig.allowedFallbackProviders.toMutableSet().apply {
+                                            if (isAllowed) remove(p) else add(p)
+                                        }
+                                        ByokManager.saveCascadeConfig(context, cascadeConfig.copy(allowedFallbackProviders = next))
                                     }
-                                    ByokManager.saveCascadeConfig(context, cascadeConfig.copy(allowedFallbackProviders = next))
                                 }
                             }
                         }

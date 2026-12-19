@@ -231,132 +231,152 @@ fun GhostSettingsDialog(
                 ) {
                     when (selectedTab) {
                         SettingsTab.SECURITY_CODECS -> {
-                            Text("1. ФОРМАТ И СЖАТИЕ КАДРА", color = CyberGreen, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                            Text(
-                                "Камера полностью пересобирает картинку без скрытых меток (GPS, модель телефона, дата — 0 байт следов). Режим «ДОКУМЕНТ Ч/Б» сжимает лист А4 в ~25-45 КБ.",
-                                color = CyberMuted,
-                                fontSize = 10.sp,
-                                modifier = Modifier.padding(vertical = 4.dp)
-                            )
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            CollapsibleSectionCard(
+                                title = "1. ФОРМАТ И СЖАТИЕ КАДРА",
+                                accent = CyberGreen,
+                                borderColor = CyberBorder,
+                                containerColor = CyberSurface,
+                                initiallyExpanded = true,
+                                helpTitle = "Очистка метаданных и пресеты",
+                                helpBody = "Камера полностью пересобирает картинку без скрытых меток (GPS, модель телефона, дата — 0 байт следов). Режим «ДОКУМЕНТ Ч/Б» сжимает лист А4 в ~25-45 КБ.",
+                                headerTestTag = "settings_sec1_header",
+                                helpTestTag = "settings_sec1_help_btn",
+                                helpDialogTag = "settings_sec1_help_dialog"
                             ) {
-                                ExifStripper.CompressionPreset.values().forEach { cp ->
-                                    SettingsChip(
-                                        text = cp.labelRu,
-                                        selected = preset == cp,
-                                        activeBg = CyberGreen,
-                                        activeFg = Color.Black,
-                                        inactiveFg = CyberMuted,
-                                        onClick = {
-                                            preset = cp
-                                            ZverPrefs.setCompressionPreset(context, cp)
-                                            onStatusMessage("КОДЕК: ${cp.labelRu}")
-                                        }
-                                    )
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    ExifStripper.CompressionPreset.values().forEach { cp ->
+                                        SettingsChip(
+                                            text = cp.labelRu,
+                                            selected = preset == cp,
+                                            activeBg = CyberGreen,
+                                            activeFg = Color.Black,
+                                            inactiveFg = CyberMuted,
+                                            onClick = {
+                                                preset = cp
+                                                ZverPrefs.setCompressionPreset(context, cp)
+                                                onStatusMessage("КОДЕК: ${cp.labelRu}")
+                                            }
+                                        )
+                                    }
                                 }
                             }
 
-                            Spacer(modifier = Modifier.height(10.dp))
-                            Text("1Б. КАЧЕСТВО ФОТО, УМНЫЙ ЗУМ И ЗЕБРА (PRO)", color = NeonCyan, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 11.sp)
-                            Text(
-                                "Доводка цвета и резкости в памяти без лишнего шума + улучшение чёткости при приближении от 2x до 10x.",
-                                color = CyberMuted,
-                                fontSize = 10.sp,
-                                modifier = Modifier.padding(vertical = 3.dp)
-                            )
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            Spacer(modifier = Modifier.height(8.dp))
+                            CollapsibleSectionCard(
+                                title = "1Б. КАЧЕСТВО, ЗУМ И ЗЕБРА",
+                                accent = NeonCyan,
+                                borderColor = CyberBorder,
+                                containerColor = CyberSurface,
+                                initiallyExpanded = true,
+                                helpTitle = "Photo IQ, чёткий зум и Зебра",
+                                helpBody = "Доводка цвета и резкости в памяти без лишнего шума + улучшение чёткости при приближении от 2x до 10x. Зебра подсвечивает пересветы по порогу яркости Y.",
+                                headerTestTag = "settings_sec1b_header",
+                                helpTestTag = "settings_sec1b_help_btn",
+                                helpDialogTag = "settings_sec1b_help_dialog"
                             ) {
-                                PhotoIqEngine.PhotoIqProfile.values().forEach { iq ->
-                                    SettingsChip(
-                                        text = iq.badgeRu,
-                                        selected = photoIqProfile == iq,
-                                        activeBg = NeonCyan,
-                                        activeFg = Color.Black,
-                                        inactiveFg = CyberMuted,
-                                        horizontalPadding = 10,
-                                        modifier = Modifier.testTag("settings_iq_${iq.name.lowercase()}"),
-                                        onClick = {
-                                            photoIqProfile = iq
-                                            ZverPrefs.setPhotoIqProfile(context, iq)
-                                            onStatusMessage("КАЧЕСТВО ФОТО: ${iq.labelRu}")
-                                        }
-                                    )
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    PhotoIqEngine.PhotoIqProfile.values().forEach { iq ->
+                                        SettingsChip(
+                                            text = iq.badgeRu,
+                                            selected = photoIqProfile == iq,
+                                            activeBg = NeonCyan,
+                                            activeFg = Color.Black,
+                                            inactiveFg = CyberMuted,
+                                            horizontalPadding = 10,
+                                            modifier = Modifier.testTag("settings_iq_${iq.name.lowercase()}"),
+                                            onClick = {
+                                                photoIqProfile = iq
+                                                ZverPrefs.setPhotoIqProfile(context, iq)
+                                                onStatusMessage("КАЧЕСТВО ФОТО: ${iq.labelRu}")
+                                            }
+                                        )
+                                    }
                                 }
-                            }
-                            Spacer(modifier = Modifier.height(6.dp))
-                            SecurityToggleRow("Чёткий зум 2x–10x", "Убирает мыло и добавляет резкость при сильном приближении", zoomIqEnabled) {
-                                zoomIqEnabled = it; ZverPrefs.setZoomIqEnabled(context, it)
-                            }
-                            SecurityToggleRow("Умное сжатие фото", "Само подбирает сжатие под мелкий текст и детали без лишнего веса", smartCompression) {
-                                smartCompression = it
-                                ZverPrefs.setSmartCompressionEnabled(context, it)
-                                onStatusMessage(if (it) "УМНОЕ СЖАТИЕ: ВКЛ" else "УМНОЕ СЖАТИЕ: ФИКС. ПРЕСЕТ")
-                            }
-                            SecurityToggleRow(
-                                title = "Стабилизация визора (против тряски)",
-                                subtitle = "Выравнивает картинку по датчикам движения, чтобы не дёргалась в руках",
-                                checked = gyroEisEnabled,
-                                testTag = "settings_eis_switch"
-                            ) {
-                                gyroEisEnabled = it
-                                ZverPrefs.setGyroEisEnabled(context, it)
-                                onStatusMessage(if (it) "СТАБИЛИЗАЦИЯ ВИЗОРА: ВКЛ" else "СТАБИЛИЗАЦИЯ ВИЗОРА: ВЫКЛ")
-                            }
-                            Text("Интервал Таймлапса (интервалометр):", color = CyberMuted, fontSize = 10.sp)
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState())
-                                    .padding(vertical = 4.dp)
-                            ) {
-                                TimeLapseRecorder.SUPPORTED_INTERVALS_MS.forEach { ms ->
-                                    val label = if (ms < 1000L) "${ms}мс" else "${ms / 1000L}с"
-                                    SettingsChip(
-                                        text = label,
-                                        selected = timeLapseIntervalMs == ms,
-                                        activeBg = NeonCyan,
-                                        activeFg = Color.Black,
-                                        inactiveFg = CyberMuted,
-                                        horizontalPadding = 10,
-                                        modifier = Modifier.testTag("settings_timelapse_interval_$ms"),
-                                        onClick = {
-                                            timeLapseIntervalMs = ms
-                                            ZverPrefs.setTimeLapseIntervalMs(context, ms)
-                                            onStatusMessage("ТАЙМЛАПС ИНТЕРВАЛ: $label")
-                                        }
-                                    )
+                                SecurityToggleRow("Чёткий зум 2x–10x", "Повышает резкость при сильном приближении", zoomIqEnabled) {
+                                    zoomIqEnabled = it; ZverPrefs.setZoomIqEnabled(context, it)
                                 }
-                            }
-                            Text("Порог пересвета Зебра (яркость Y): $zebraThreshold", color = CyberMuted, fontSize = 10.sp)
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(vertical = 4.dp)) {
-                                listOf(225, 235, 240, 248).forEach { thr ->
-                                    SettingsChip(
-                                        text = thr.toString(),
-                                        selected = zebraThreshold == thr,
-                                        activeBg = NeonYellow,
-                                        activeFg = Color.Black,
-                                        inactiveFg = CyberMuted,
-                                        horizontalPadding = 10,
-                                        onClick = {
-                                            zebraThreshold = thr
-                                            ZverPrefs.setZebraThreshold(context, thr)
-                                        }
-                                    )
+                                SecurityToggleRow("Умное сжатие фото", "Адаптирует битрейт под мелкий текст и детали", smartCompression) {
+                                    smartCompression = it
+                                    ZverPrefs.setSmartCompressionEnabled(context, it)
+                                    onStatusMessage(if (it) "УМНОЕ СЖАТИЕ: ВКЛ" else "УМНОЕ СЖАТИЕ: ФИКС. ПРЕСЕТ")
+                                }
+                                SecurityToggleRow(
+                                    title = "Стабилизация визора (EIS)",
+                                    subtitle = "Выравнивает картинку по датчикам движения",
+                                    checked = gyroEisEnabled,
+                                    testTag = "settings_eis_switch"
+                                ) {
+                                    gyroEisEnabled = it
+                                    ZverPrefs.setGyroEisEnabled(context, it)
+                                    onStatusMessage(if (it) "СТАБИЛИЗАЦИЯ ВИЗОРА: ВКЛ" else "СТАБИЛИЗАЦИЯ ВИЗОРА: ВЫКЛ")
+                                }
+                                Text("Интервал таймлапса:", color = CyberMuted, fontSize = 10.sp)
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState())
+                                ) {
+                                    TimeLapseRecorder.SUPPORTED_INTERVALS_MS.forEach { ms ->
+                                        val label = if (ms < 1000L) "${ms}мс" else "${ms / 1000L}с"
+                                        SettingsChip(
+                                            text = label,
+                                            selected = timeLapseIntervalMs == ms,
+                                            activeBg = NeonCyan,
+                                            activeFg = Color.Black,
+                                            inactiveFg = CyberMuted,
+                                            horizontalPadding = 10,
+                                            modifier = Modifier.testTag("settings_timelapse_interval_$ms"),
+                                            onClick = {
+                                                timeLapseIntervalMs = ms
+                                                ZverPrefs.setTimeLapseIntervalMs(context, ms)
+                                                onStatusMessage("ТАЙМЛАПС ИНТЕРВАЛ: $label")
+                                            }
+                                        )
+                                    }
+                                }
+                                Text("Порог пересвета Зебра (Y): $zebraThreshold", color = CyberMuted, fontSize = 10.sp)
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    listOf(225, 235, 240, 248).forEach { thr ->
+                                        SettingsChip(
+                                            text = thr.toString(),
+                                            selected = zebraThreshold == thr,
+                                            activeBg = NeonYellow,
+                                            activeFg = Color.Black,
+                                            inactiveFg = CyberMuted,
+                                            horizontalPadding = 10,
+                                            onClick = {
+                                                zebraThreshold = thr
+                                                ZverPrefs.setZebraThreshold(context, thr)
+                                            }
+                                        )
+                                    }
                                 }
                             }
 
-                            Spacer(modifier = Modifier.height(10.dp))
-                            Text("2. ТАКТИЧЕСКАЯ БЕЗОПАСНОСТЬ", color = CyberGreen, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                            Spacer(modifier = Modifier.height(4.dp))
+                            Spacer(modifier = Modifier.height(8.dp))
+                            CollapsibleSectionCard(
+                                title = "2. ТАКТИЧЕСКАЯ БЕЗОПАСНОСТЬ",
+                                accent = CyberGreen,
+                                borderColor = CyberBorder,
+                                containerColor = CyberSurface,
+                                initiallyExpanded = true,
+                                helpTitle = "Контуры защиты и Стелс-щит",
+                                helpBody = "Anti-PRNU ломает микро-отпечаток матрицы; RAM-режим хранит кадры только в ОЗУ; Стелс-щит реагирует на скриншоты/запись экрана; GCF3 даёт отдельный ключ на каждый файл.",
+                                headerTestTag = "settings_sec2_header",
+                                helpTestTag = "settings_sec2_help_btn",
+                                helpDialogTag = "settings_sec2_help_dialog"
+                            ) {
 
                             SecurityToggleRow("Затирать след матрицы камеры", "Ломает микро-отпечаток сенсора, чтобы по фото нельзя было вычислить твой телефон", antiPrnu) {
                                 antiPrnu = it; ZverPrefs.setAntiPrnuEnabled(context, it)
@@ -534,188 +554,198 @@ fun GhostSettingsDialog(
                                 border = androidx.compose.foundation.BorderStroke(1.dp, CyberBorder),
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .defaultMinSize(minHeight = 48.dp)
                                     .padding(top = 4.dp)
                                     .testTag("settings_purge_zverclean_btn")
                             ) {
                                 Text(
-                                    text = "🧹 УБРАТЬ КОПИИ ZverClean ИЗ ГАЛЕРЕИ",
+                                    text = "🧹 ОЧИСТИТЬ ZverClean",
                                     color = NeonCyan,
                                     fontFamily = FontFamily.Monospace,
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 10.sp
                                 )
                             }
+                            } // end Section 2 CollapsibleSectionCard
 
-                            Spacer(modifier = Modifier.height(10.dp))
-                            Text("3. АВТО-ШРЕДЕР И ТАЙМЕР НЕАКТИВНОСТИ", color = CyberGreen, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                            Spacer(modifier = Modifier.height(4.dp))
-
-                            Text("Лимит неверных PIN до крипто-шредера:", color = CyberMuted, fontSize = 10.sp)
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(vertical = 4.dp)) {
-                                listOf(0 to "Задержка", 5 to "5 попыток", 10 to "10 попыток").forEach { (v, lbl) ->
-                                    SettingsChip(
-                                        text = lbl,
-                                        selected = maxFailWipe == v,
-                                        activeBg = CyberRed,
-                                        activeFg = Color.Black,
-                                        inactiveFg = CyberMuted,
-                                        onClick = {
-                                            maxFailWipe = v
-                                            ZverPrefs.setMaxFailedPinWipe(context, v)
-                                        }
-                                    )
-                                }
-                            }
-
-                            Text("Авто-уничтожение при долгой неактивности:", color = CyberMuted, fontSize = 10.sp)
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState())
-                                    .padding(vertical = 4.dp)
+                            Spacer(modifier = Modifier.height(8.dp))
+                            CollapsibleSectionCard(
+                                title = "3. АВТО-ШРЕДЕР И ТАЙМЕР",
+                                accent = CyberRed,
+                                borderColor = CyberBorder,
+                                containerColor = CyberSurface,
+                                initiallyExpanded = false,
+                                helpTitle = "Лимит PIN и Dead-Man Switch",
+                                helpBody = "При превышении лимита неверных PIN срабатывает крипто-шредер. Таймер неактивности автоматически стирает хранилище, если ты долго не заходил.",
+                                headerTestTag = "settings_sec3_header",
+                                helpTestTag = "settings_sec3_help_btn"
                             ) {
-                                listOf(0 to "Выкл", 3 to "3 дня", 7 to "7 дней", 14 to "14 дней", 30 to "30 дней").forEach { (d, lbl) ->
-                                    SettingsChip(
-                                        text = lbl,
-                                        selected = deadManDays == d,
-                                        activeBg = NeonYellow,
-                                        activeFg = Color.Black,
-                                        inactiveFg = CyberMuted,
-                                        onClick = {
-                                            deadManDays = d
-                                            ZverPrefs.setDeadManDays(context, d)
-                                        }
-                                    )
-                                }
-                            }
-
-                            Spacer(modifier = Modifier.height(10.dp))
-                            Text("4. МАСКИРОВКА ИКОНКИ И ВХОД ПО ПИН-КОДУ", color = CyberGreen, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                            Text(
-                                "Без рут-прав Android даёт менять иконку только из готовых вариантов. При любой маскировке на входе всегда открывается рабочий Калькулятор.",
-                                color = CyberMuted,
-                                fontSize = 10.sp,
-                                modifier = Modifier.padding(vertical = 4.dp)
-                            )
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState())
-                            ) {
-                                CamouflageManager.CamouflageMode.entries.forEach { mode ->
-                                    val label = mode.labelRu
-                                    SettingsChip(
-                                        text = label,
-                                        selected = currentCamo == mode,
-                                        activeBg = CyberGreen,
-                                        activeFg = Color.Black,
-                                        inactiveFg = Color.White,
-                                        modifier = Modifier.testTag("settings_camo_${mode.name.lowercase()}"),
-                                        onClick = {
-                                            if (mode != CamouflageManager.CamouflageMode.ZVER && !GhostCryptoVault.isConfigured(context)) {
-                                                onStatusMessage("Сначала задайте ПИН-код входа!")
-                                                onDismiss()
-                                                onOpenPinSetup()
-                                            } else {
-                                                CamouflageManager.setCamouflage(context, mode)
-                                                (context as? Activity)?.let { CamouflageManager.syncTaskDescription(it) }
-                                                currentCamo = mode
-                                                onCamouflageChanged(mode)
-                                                onStatusMessage("ИКОНКА: $label")
+                                Text("Лимит неверных PIN до шредера:", color = CyberMuted, fontSize = 10.sp)
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    listOf(0 to "Задержка", 5 to "5 попыток", 10 to "10 попыток").forEach { (v, lbl) ->
+                                        SettingsChip(
+                                            text = lbl,
+                                            selected = maxFailWipe == v,
+                                            activeBg = CyberRed,
+                                            activeFg = Color.Black,
+                                            inactiveFg = CyberMuted,
+                                            onClick = {
+                                                maxFailWipe = v
+                                                ZverPrefs.setMaxFailedPinWipe(context, v)
                                             }
-                                        }
-                                    )
+                                        )
+                                    }
                                 }
-                            }
-                            Spacer(modifier = Modifier.height(4.dp))
-                            SecurityToggleRow(
-                                title = "Всегда открывать калькулятор на входе",
-                                subtitle = "Даже если стоит обычная иконка Zver — сначала открывается калькулятор (порог входа твой ПИН + =)",
-                                checked = alwaysCalcGate,
-                                testTag = "settings_always_calc_gate"
-                            ) { next ->
-                                if (next && !GhostCryptoVault.isConfigured(context)) {
-                                    onStatusMessage("Сначала задайте ПИН-код входа!")
-                                    onDismiss()
-                                    onOpenPinSetup()
-                                } else {
-                                    alwaysCalcGate = next
-                                    ZverPrefs.setAlwaysCalculatorGateEnabled(context, next)
-                                    onStatusMessage(if (next) "ВХОД ТОЛЬКО ЧЕРЕЗ КАЛЬКУЛЯТОР: ВКЛ" else "ЗАМОК ПРИ МАСКИРОВКЕ: АВТО")
-                                }
-                            }
-
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Text("АППАРАТНЫЕ КНОПКИ ГРОМКОСТИ (±):", color = CyberMuted, fontSize = 10.sp)
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState())
-                                    .padding(vertical = 4.dp)
-                            ) {
-                                ZverPrefs.VolumeKeyAction.values().forEach { act ->
-                                    SettingsChip(
-                                        text = act.labelRu,
-                                        selected = volumeAction == act,
-                                        activeBg = NeonCyan,
-                                        activeFg = Color.Black,
-                                        inactiveFg = Color.White,
-                                        modifier = Modifier.testTag("settings_vol_${act.name.lowercase()}"),
-                                        onClick = {
-                                            volumeAction = act
-                                            ZverPrefs.setVolumeKeyAction(context, act)
-                                            onStatusMessage("ГРОМКОСТЬ (±): ${act.labelRu}")
-                                        }
-                                    )
+                                Text("Авто-уничтожение при неактивности:", color = CyberMuted, fontSize = 10.sp)
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState())
+                                ) {
+                                    listOf(0 to "Выкл", 3 to "3 дня", 7 to "7 дней", 14 to "14 дней", 30 to "30 дней").forEach { (d, lbl) ->
+                                        SettingsChip(
+                                            text = lbl,
+                                            selected = deadManDays == d,
+                                            activeBg = NeonYellow,
+                                            activeFg = Color.Black,
+                                            inactiveFg = CyberMuted,
+                                            onClick = {
+                                                deadManDays = d
+                                                ZverPrefs.setDeadManDays(context, d)
+                                            }
+                                        )
+                                    }
                                 }
                             }
 
                             Spacer(modifier = Modifier.height(8.dp))
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            CollapsibleSectionCard(
+                                title = "4. МАСКИРОВКА, КНОПКИ И PIN",
+                                accent = CyberGreen,
+                                borderColor = CyberBorder,
+                                containerColor = CyberSurface,
+                                initiallyExpanded = false,
+                                helpTitle = "Маскировка без root и 3 PIN-кода",
+                                helpBody = "Без рут-прав Android меняет иконку только из готовых алиасов (Зверь, Калькулятор, Утилиты, Погода, Заметки). При любой маскировке на входе всегда открывается рабочий Калькулятор (порог — твой ПИН + =).",
+                                headerTestTag = "settings_sec4_header",
+                                helpTestTag = "settings_sec4_help_btn"
                             ) {
-                                Button(
-                                    onClick = {
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState())
+                                ) {
+                                    CamouflageManager.CamouflageMode.entries.forEach { mode ->
+                                        val label = mode.labelRu
+                                        SettingsChip(
+                                            text = label,
+                                            selected = currentCamo == mode,
+                                            activeBg = CyberGreen,
+                                            activeFg = Color.Black,
+                                            inactiveFg = Color.White,
+                                            modifier = Modifier.testTag("settings_camo_${mode.name.lowercase()}"),
+                                            onClick = {
+                                                if (mode != CamouflageManager.CamouflageMode.ZVER && !GhostCryptoVault.isConfigured(context)) {
+                                                    onStatusMessage("Сначала задайте ПИН-код входа!")
+                                                    onDismiss()
+                                                    onOpenPinSetup()
+                                                } else {
+                                                    CamouflageManager.setCamouflage(context, mode)
+                                                    (context as? Activity)?.let { CamouflageManager.syncTaskDescription(it) }
+                                                    currentCamo = mode
+                                                    onCamouflageChanged(mode)
+                                                    onStatusMessage("ИКОНКА: $label")
+                                                }
+                                            }
+                                        )
+                                    }
+                                }
+                                SecurityToggleRow(
+                                    title = "Калькулятор на входе всегда",
+                                    subtitle = "Открывает замок Калькулятора даже под обычной иконкой Zver",
+                                    checked = alwaysCalcGate,
+                                    testTag = "settings_always_calc_gate"
+                                ) { next ->
+                                    if (next && !GhostCryptoVault.isConfigured(context)) {
+                                        onStatusMessage("Сначала задайте ПИН-код входа!")
                                         onDismiss()
                                         onOpenPinSetup()
-                                    },
-                                    colors = ButtonDefaults.buttonColors(containerColor = CyberGreenDark),
-                                    shape = RoundedCornerShape(6.dp),
-                                    modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp)
-                                ) {
-                                    Text("3 PIN (ТРЕВОЖНЫЙ)", color = Color.White, fontFamily = FontFamily.Monospace, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                    } else {
+                                        alwaysCalcGate = next
+                                        ZverPrefs.setAlwaysCalculatorGateEnabled(context, next)
+                                        onStatusMessage(if (next) "ВХОД ТОЛЬКО ЧЕРЕЗ КАЛЬКУЛЯТОР: ВКЛ" else "ЗАМОК ПРИ МАСКИРОВКЕ: АВТО")
+                                    }
                                 }
-                                Button(
-                                    onClick = {
-                                        onDismiss()
-                                        onOpenSelfTest()
-                                    },
-                                    colors = ButtonDefaults.buttonColors(containerColor = NeonCyan.copy(alpha = 0.2f)),
-                                    shape = RoundedCornerShape(6.dp),
-                                    modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp).testTag("settings_open_selftest_btn")
+                                Text("Кнопки громкости (±):", color = CyberMuted, fontSize = 10.sp)
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState())
                                 ) {
-                                    Text("🧪 САМОДИАГНОСТИКА", color = NeonCyan, fontFamily = FontFamily.Monospace, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                    ZverPrefs.VolumeKeyAction.values().forEach { act ->
+                                        SettingsChip(
+                                            text = act.labelRu,
+                                            selected = volumeAction == act,
+                                            activeBg = NeonCyan,
+                                            activeFg = Color.Black,
+                                            inactiveFg = Color.White,
+                                            modifier = Modifier.testTag("settings_vol_${act.name.lowercase()}"),
+                                            onClick = {
+                                                volumeAction = act
+                                                ZverPrefs.setVolumeKeyAction(context, act)
+                                                onStatusMessage("ГРОМКОСТЬ (±): ${act.labelRu}")
+                                            }
+                                        )
+                                    }
                                 }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Button(
+                                        onClick = {
+                                            onDismiss()
+                                            onOpenPinSetup()
+                                        },
+                                        colors = ButtonDefaults.buttonColors(containerColor = CyberGreenDark),
+                                        shape = RoundedCornerShape(6.dp),
+                                        modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp)
+                                    ) {
+                                        Text("3 ПИН", color = Color.White, fontFamily = FontFamily.Monospace, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                    Button(
+                                        onClick = {
+                                            onDismiss()
+                                            onOpenSelfTest()
+                                        },
+                                        colors = ButtonDefaults.buttonColors(containerColor = NeonCyan.copy(alpha = 0.2f)),
+                                        shape = RoundedCornerShape(6.dp),
+                                        modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp).testTag("settings_open_selftest_btn")
+                                    ) {
+                                        Text("🧪 ПРОВЕРКА", color = NeonCyan, fontFamily = FontFamily.Monospace, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                                val duressState = if (GhostCryptoVault.hasDuressConfigured(context)) "ТРЕВОЖНЫЙ ПИН: АКТИВЕН" else "ТРЕВОЖНЫЙ ПИН: НЕ ЗАДАН"
+                                val teeLabel = if (strongBoxCapable) "Хранилище: StrongBox" else "Хранилище: Аппаратный TEE"
+                                Text("$teeLabel • $duressState", color = CyberMuted, fontFamily = FontFamily.Monospace, fontSize = 9.sp)
                             }
 
-                            Spacer(modifier = Modifier.height(6.dp))
-                            val duressState = if (GhostCryptoVault.hasDuressConfigured(context)) "ТРЕВОЖНЫЙ ПИН: АКТИВЕН" else "ТРЕВОЖНЫЙ ПИН: НЕ ЗАДАН"
-                            val teeLabel = if (strongBoxCapable) "Хранилище: StrongBox" else "Хранилище: Аппаратный TEE"
-                            Text("$teeLabel • $duressState", color = CyberMuted, fontFamily = FontFamily.Monospace, fontSize = 9.sp)
-
-                            Spacer(modifier = Modifier.height(10.dp))
-                            Text("5. ДИАГНОСТИКА МОДУЛЯ КАМЕРЫ", color = NeonCyan, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 11.sp)
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(top = 4.dp)
-                                    .background(CyberSurface, RoundedCornerShape(8.dp))
-                                    .border(1.dp, CyberBorder, RoundedCornerShape(8.dp))
-                                    .padding(8.dp)
+                            Spacer(modifier = Modifier.height(8.dp))
+                            CollapsibleSectionCard(
+                                title = "5. КАМЕРА HAL И КРАШ-ЛОГ",
+                                badgeText = if (lastCrashBreadcrumb != null) "ЛОГ" else null,
+                                badgeColor = if (lastCrashBreadcrumb != null) CyberRed else NeonCyan,
+                                accent = NeonCyan,
+                                borderColor = if (lastCrashBreadcrumb != null) CyberRed.copy(alpha = 0.55f) else CyberBorder,
+                                containerColor = CyberSurface,
+                                initiallyExpanded = lastCrashBreadcrumb != null,
+                                helpTitle = "Диагностика Camera2 и краш-лог",
+                                helpBody = "Фактические параметры модуля камеры MT6769Z и последний офлайн-краш (если предыдущая сессия закрылась аварийно). Можно скопировать и очистить.",
+                                headerTestTag = "settings_sec5_header",
+                                helpTestTag = "settings_sec5_help_btn"
                             ) {
                                 Text(
                                     text = cameraDiagReport,
@@ -724,7 +754,6 @@ fun GhostSettingsDialog(
                                     fontSize = 9.sp,
                                     lineHeight = 13.sp
                                 )
-                                Spacer(modifier = Modifier.height(6.dp))
                                 OutlinedButton(
                                     onClick = {
                                         SecureClipboard.copySensitive(context, "Zver Camera2 Diagnostics", cameraDiagReport)
@@ -733,49 +762,41 @@ fun GhostSettingsDialog(
                                     shape = RoundedCornerShape(6.dp),
                                     modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("copy_camera_diag_button")
                                 ) {
-                                    Text("КОПИРОВАТЬ ОТЧЁТ КАМЕРЫ", color = CyberGreen, fontFamily = FontFamily.Monospace, fontSize = 10.sp)
+                                    Text("КОПИЯ ОТЧЁТА", color = CyberGreen, fontFamily = FontFamily.Monospace, fontSize = 10.sp)
                                 }
-                            }
 
-                            lastCrashBreadcrumb?.let { crashText ->
-                                Spacer(modifier = Modifier.height(8.dp))
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .background(CyberSurface, RoundedCornerShape(8.dp))
-                                        .border(1.dp, CyberRed.copy(alpha = 0.6f), RoundedCornerShape(8.dp))
-                                        .padding(8.dp)
-                                ) {
-                                    Text("ПОСЛЕДНИЙ ОФФЛАЙН-КРАШ (ЛОГ):", color = CyberRed, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 10.sp)
-                                    Text(
-                                        "Если приложение аварийно закрылось в прошлой сессии, здесь записана причина сбоя. Её можно скопировать и очистить.",
-                                        color = CyberMuted,
-                                        fontSize = 9.5.sp,
-                                        lineHeight = 12.sp,
-                                        modifier = Modifier.padding(top = 2.dp, bottom = 4.dp)
-                                    )
-                                    Text(crashText, color = Color.White, fontFamily = FontFamily.Monospace, fontSize = 9.sp, lineHeight = 13.sp)
-                                    Spacer(modifier = Modifier.height(6.dp))
-                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        OutlinedButton(
-                                            onClick = {
-                                                SecureClipboard.copySensitive(context, "Zver Crash Log", crashText)
-                                                onStatusMessage("ЛОГ СБОЯ СКОПИРОВАН (45с)")
-                                            },
-                                            shape = RoundedCornerShape(6.dp),
-                                            modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("copy_crash_breadcrumb_button")
-                                        ) {
-                                            Text("📋 КОПИРОВАТЬ ЛОГ", color = NeonCyan, fontFamily = FontFamily.Monospace, fontSize = 10.sp)
-                                        }
-                                        OutlinedButton(
-                                            onClick = {
-                                                ZverPrefs.clearLastCrashBreadcrumb(context)
-                                                lastCrashBreadcrumb = null
-                                            },
-                                            shape = RoundedCornerShape(6.dp),
-                                            modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("clear_crash_breadcrumb_button")
-                                        ) {
-                                            Text("ОЧИСТИТЬ ЛОГ", color = CyberRed, fontFamily = FontFamily.Monospace, fontSize = 10.sp)
+                                lastCrashBreadcrumb?.let { crashText ->
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .background(CyberBlack, RoundedCornerShape(8.dp))
+                                            .border(1.dp, CyberRed.copy(alpha = 0.6f), RoundedCornerShape(8.dp))
+                                            .padding(8.dp)
+                                    ) {
+                                        Text("ПОСЛЕДНИЙ КРАШ-ЛОГ:", color = CyberRed, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 10.sp)
+                                        Text(crashText, color = Color.White, fontFamily = FontFamily.Monospace, fontSize = 9.sp, lineHeight = 13.sp)
+                                        Spacer(modifier = Modifier.height(6.dp))
+                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            OutlinedButton(
+                                                onClick = {
+                                                    SecureClipboard.copySensitive(context, "Zver Crash Log", crashText)
+                                                    onStatusMessage("ЛОГ СБОЯ СКОПИРОВАН (45с)")
+                                                },
+                                                shape = RoundedCornerShape(6.dp),
+                                                modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("copy_crash_breadcrumb_button")
+                                            ) {
+                                                Text("📋 КОПИЯ ЛОГА", color = NeonCyan, fontFamily = FontFamily.Monospace, fontSize = 10.sp)
+                                            }
+                                            OutlinedButton(
+                                                onClick = {
+                                                    ZverPrefs.clearLastCrashBreadcrumb(context)
+                                                    lastCrashBreadcrumb = null
+                                                },
+                                                shape = RoundedCornerShape(6.dp),
+                                                modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("clear_crash_breadcrumb_button")
+                                            ) {
+                                                Text("ОЧИСТИТЬ", color = CyberRed, fontFamily = FontFamily.Monospace, fontSize = 10.sp)
+                                            }
                                         }
                                     }
                                 }
@@ -940,11 +961,17 @@ fun GhostSettingsDialog(
                         }
 
                         SettingsTab.MODES_GUIDE -> {
-                            Text("КАК РАБОТАЮТ РЕЖИМЫ СЪЁМКИ (ПРОСТЫМИ СЛОВАМИ)", color = CyberGreen, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                            Spacer(modifier = Modifier.height(10.dp))
+                            CompactSectionHeaderRow(
+                                title = "РЕЖИМЫ СЪЁМКИ (НАЖМИ ▶ ДЛЯ СПРАВКИ)",
+                                accent = CyberGreen,
+                                helpTitle = "О режимах камеры ZVER",
+                                helpBody = "Нажми на любой режим (▶/▼), чтобы прочитать короткое описание, или жми «ВКЛ» для быстрого переключения без закрытия меню.",
+                                helpTestTag = "settings_modes_help_btn"
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
 
                             ModeExplanationCard(
-                                title = "☀️ ФОТО (+ PRO И МАКРО-ЗУМ)",
+                                title = "☀️ ФОТО (+ PRO И ЗУМ)",
                                 desc = "Обычная или ручная съёмка с настройкой яркости, резкости, профилей качества и увеличением 2x–10x для мелкого текста и деталей. Все скрытые метки вырезаются сразу до шифрования.",
                                 modeKey = "PHOTO",
                                 onSelectMode = { key ->
@@ -962,7 +989,7 @@ fun GhostSettingsDialog(
                                 }
                             )
                             ModeExplanationCard(
-                                title = "🌙 НОЧНОЙ РЕЖИМ И СКЛЕЙКА КАДРОВ",
+                                title = "🌙 НОЧЬ И СКЛЕЙКА КАДРОВ",
                                 desc = "Вытягивает свет в темноте и ждёт пока руки замрут. В шторке можно включить склейку 3 кадров подряд для чистой картинки без шума.",
                                 modeKey = "NIGHT",
                                 onSelectMode = { key ->
@@ -971,7 +998,7 @@ fun GhostSettingsDialog(
                                 }
                             )
                             ModeExplanationCard(
-                                title = "🔬 БИО-ВИЗОР (СПЕЦРЕЖИМЫ ЭКРАНА)",
+                                title = "🔬 БИО-ВИЗОР (13 РЕЖИМОВ)",
                                 desc = "Усиление зрения без интернета: замер пульса, тепловая карта кожи, усиление дрожи, веновизор, тепловизор, ночник, поиск скрытых камер, дорожки плат и чёткий текст.",
                                 modeKey = "VISOR",
                                 onSelectMode = { key ->
@@ -994,7 +1021,7 @@ fun GhostSettingsDialog(
                                 }
                             )
                             ModeExplanationCard(
-                                title = "📄 ДОКУМЕНТЫ (УРОВЕНЬ ЛИСТА)",
+                                title = "📄 ДОКУМЕНТЫ (УРОВЕНЬ)",
                                 desc = "Показывает зелёный круг, когда телефон лежит ровно над бумагой — текст фоткается без перекосов.",
                                 modeKey = "DOCUMENTS",
                                 onSelectMode = { key ->
@@ -1023,13 +1050,15 @@ fun GhostSettingsDialog(
                         }
 
                         SettingsTab.TERMUX_AUTOMATION -> {
-                            Text("УПРАВЛЕНИЕ ИЗ TERMUX, SHIZUKU, ORBOT И MACRODROID", color = CyberGreen, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                            Text(
-                                "Связь с другими программами без root-прав. По умолчанию внешнее управление отключено (fail-closed): при включении создаётся 256-бит токен в AndroidKeyStore.",
-                                color = CyberMuted,
-                                fontSize = 10.sp,
-                                modifier = Modifier.padding(vertical = 4.dp)
+                            CompactSectionHeaderRow(
+                                title = "TERMUX, SHIZUKU, ORBOT И MACRODROID",
+                                accent = CyberGreen,
+                                helpTitle = "Внешнее управление без root",
+                                helpBody = "Связь с другими программами без root-прав (UID 2000). По умолчанию внешнее управление отключено (fail-closed): при включении создаётся 256-бит токен в AndroidKeyStore.",
+                                helpTestTag = "settings_termux_help_btn",
+                                helpDialogTag = "settings_termux_help_dialog"
                             )
+                            Spacer(modifier = Modifier.height(4.dp))
 
                             SecurityToggleRow(
                                 title = "Внешнее управление (Termux / MacroDroid / URI)",
@@ -1142,71 +1171,74 @@ fun GhostSettingsDialog(
                                 }
                             }
 
-                            Spacer(modifier = Modifier.height(10.dp))
+                            Spacer(modifier = Modifier.height(8.dp))
 
                             val tokenForCmd = automationToken ?: "<TOKEN>"
-                            Text("ГОТОВЫЕ КОМАНДЫ ДЛЯ TERMUX И СКРИПТОВ:", color = CyberGreen, fontFamily = FontFamily.Monospace, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-
-                            val captureUriCmd = "am start -d \"zver://capture?token=$tokenForCmd\""
-                            AutomationCommandCard(
-                                label = "Сделать фото с текущей сцены (Termux / ADB):",
-                                cmd = captureUriCmd,
-                                onCopy = {
-                                    SecureClipboard.copySensitive(context, "Zver Capture URI", captureUriCmd)
-                                    onStatusMessage("СКОПИРОВАНО (45с)")
-                                }
-                            )
-
-                            val sentinelUriCmd = "am start -d \"zver://sentinel?arm=1&token=$tokenForCmd\""
-                            AutomationCommandCard(
-                                label = "Поставить / снять Дозор (охрану) удалённо:",
-                                cmd = sentinelUriCmd,
-                                onCopy = {
-                                    SecureClipboard.copySensitive(context, "Zver Sentinel URI", sentinelUriCmd)
-                                    onStatusMessage("КОМАНДА ДОЗОРА СКОПИРОВАНА (45с)")
-                                }
-                            )
-
-                            val modeUriCmd = "am start -d \"zver://mode?name=NIGHT&token=$tokenForCmd\""
-                            AutomationCommandCard(
-                                label = "Переключить режим (Фото | Видео | Ночь | Визор | Дозор | Документы):",
-                                cmd = modeUriCmd,
-                                onCopy = {
-                                    SecureClipboard.copySensitive(context, "Zver Mode URI", modeUriCmd)
-                                    onStatusMessage("КОМАНДА РЕЖИМА СКОПИРОВАНА (45с)")
-                                }
-                            )
-
-                            val ramUriCmd = "am start -d \"zver://ram?on=1&token=$tokenForCmd\"  # или zver://lock?token=..."
-                            AutomationCommandCard(
-                                label = "Режим только в памяти (без диска) / Экстренный замок:",
-                                cmd = ramUriCmd,
-                                onCopy = {
-                                    SecureClipboard.copySensitive(context, "Zver RAM URI", "am start -d \"zver://ram?on=1&token=$tokenForCmd\"")
-                                    onStatusMessage("КОМАНДА ПАМЯТИ СКОПИРОВАНА (45с)")
-                                }
-                            )
-
                             val pkgName = context.packageName
+                            val captureUriCmd = "am start -d \"zver://capture?token=$tokenForCmd\""
+                            val sentinelUriCmd = "am start -d \"zver://sentinel?arm=1&token=$tokenForCmd\""
+                            val modeUriCmd = "am start -d \"zver://mode?name=NIGHT&token=$tokenForCmd\""
+                            val ramUriCmd = "am start -d \"zver://ram?on=1&token=$tokenForCmd\"  # или zver://lock?token=..."
                             val armBroadcastCmd = "am broadcast -p $pkgName -a com.example.camera.ARM_SENTINEL --ez armed true --es token \"$tokenForCmd\""
-                            AutomationCommandCard(
-                                label = "Фоновый сигнал охраны для скриптов (MacroDroid / Tasker / Termux):",
-                                cmd = armBroadcastCmd,
-                                onCopy = {
-                                    SecureClipboard.copySensitive(context, "Zver Broadcast Intent", armBroadcastCmd)
-                                    onStatusMessage("КОМАНДА СИГНАЛА СКОПИРОВАНА (45с)")
-                                }
-                            )
-
                             val torchBroadcastCmd = "am broadcast -p $pkgName -a com.example.camera.TOGGLE_TORCH --es token \"$tokenForCmd\""
-                            AutomationCommandCard(
-                                label = "Фонарик / Захват кадра фоновой командой:",
-                                cmd = torchBroadcastCmd,
-                                onCopy = {
-                                    SecureClipboard.copySensitive(context, "Zver Torch Intent", torchBroadcastCmd)
-                                    onStatusMessage("КОМАНДА ФОНАРИКА СКОПИРОВАНА (45с)")
-                                }
-                            )
+
+                            CollapsibleSectionCard(
+                                title = "ГОТОВЫЕ КОМАНДЫ (6)",
+                                accent = CyberGreen,
+                                borderColor = CyberBorder,
+                                containerColor = CyberSurface,
+                                initiallyExpanded = false,
+                                headerTestTag = "settings_termux_cmds_header"
+                            ) {
+                                AutomationCommandCard(
+                                    label = "Сделать фото с текущей сцены (Termux / ADB):",
+                                    cmd = captureUriCmd,
+                                    onCopy = {
+                                        SecureClipboard.copySensitive(context, "Zver Capture URI", captureUriCmd)
+                                        onStatusMessage("СКОПИРОВАНО (45с)")
+                                    }
+                                )
+                                AutomationCommandCard(
+                                    label = "Поставить / снять Дозор (охрану) удалённо:",
+                                    cmd = sentinelUriCmd,
+                                    onCopy = {
+                                        SecureClipboard.copySensitive(context, "Zver Sentinel URI", sentinelUriCmd)
+                                        onStatusMessage("КОМАНДА ДОЗОРА СКОПИРОВАНА (45с)")
+                                    }
+                                )
+                                AutomationCommandCard(
+                                    label = "Переключить режим (Фото | Видео | Ночь | Визор | Дозор | Документы):",
+                                    cmd = modeUriCmd,
+                                    onCopy = {
+                                        SecureClipboard.copySensitive(context, "Zver Mode URI", modeUriCmd)
+                                        onStatusMessage("КОМАНДА РЕЖИМА СКОПИРОВАНА (45с)")
+                                    }
+                                )
+                                AutomationCommandCard(
+                                    label = "Режим только в памяти (без диска) / Экстренный замок:",
+                                    cmd = ramUriCmd,
+                                    onCopy = {
+                                        SecureClipboard.copySensitive(context, "Zver RAM URI", "am start -d \"zver://ram?on=1&token=$tokenForCmd\"")
+                                        onStatusMessage("КОМАНДА ПАМЯТИ СКОПИРОВАНА (45с)")
+                                    }
+                                )
+                                AutomationCommandCard(
+                                    label = "Фоновый сигнал охраны для скриптов (MacroDroid / Tasker / Termux):",
+                                    cmd = armBroadcastCmd,
+                                    onCopy = {
+                                        SecureClipboard.copySensitive(context, "Zver Broadcast Intent", armBroadcastCmd)
+                                        onStatusMessage("КОМАНДА СИГНАЛА СКОПИРОВАНА (45с)")
+                                    }
+                                )
+                                AutomationCommandCard(
+                                    label = "Фонарик / Захват кадра фоновой командой:",
+                                    cmd = torchBroadcastCmd,
+                                    onCopy = {
+                                        SecureClipboard.copySensitive(context, "Zver Torch Intent", torchBroadcastCmd)
+                                        onStatusMessage("КОМАНДА ФОНАРИКА СКОПИРОВАНА (45с)")
+                                    }
+                                )
+                            }
 
                             Spacer(modifier = Modifier.height(6.dp))
 
@@ -1261,7 +1293,7 @@ fun GhostSettingsDialog(
                         .fillMaxWidth()
                         .heightIn(min = 48.dp)
                 ) {
-                    Text("ЗАКРЫТЬ НАСТРОЙКИ", color = CyberGreen, fontFamily = FontFamily.Monospace, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    Text("ЗАКРЫТЬ", color = CyberGreen, fontFamily = FontFamily.Monospace, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                 }
                 Spacer(modifier = Modifier.height(4.dp))
             }
@@ -1276,34 +1308,66 @@ private fun ModeExplanationCard(
     modeKey: String? = null,
     onSelectMode: ((String) -> Unit)? = null
 ) {
+    var expanded by remember { mutableStateOf(false) }
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 4.dp)
+            .padding(vertical = 3.dp)
             .background(CyberSurface, RoundedCornerShape(8.dp))
-            .border(1.dp, CyberBorder, RoundedCornerShape(8.dp))
-            .padding(10.dp)
+            .border(1.dp, if (expanded) CyberGreen.copy(alpha = 0.45f) else CyberBorder, RoundedCornerShape(8.dp))
+            .clickable { expanded = !expanded }
+            .padding(horizontal = 10.dp, vertical = 4.dp)
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .defaultMinSize(minHeight = 48.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(title, color = CyberGreen, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 11.sp, modifier = Modifier.weight(1f))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.weight(1f).padding(end = 6.dp)
+            ) {
+                Text(
+                    text = if (expanded) "▼" else "▶",
+                    color = CyberGreen,
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 11.sp
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = title,
+                    color = CyberGreen,
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                )
+            }
             if (modeKey != null && onSelectMode != null) {
-                Button(
+                CompactPillButton(
+                    label = "ВКЛ",
                     onClick = { onSelectMode(modeKey) },
-                    colors = ButtonDefaults.buttonColors(containerColor = CyberGreenDark),
-                    shape = RoundedCornerShape(4.dp),
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                    modifier = Modifier.defaultMinSize(minHeight = 48.dp)
-                ) {
-                    Text("ВКЛЮЧИТЬ", color = Color.White, fontFamily = FontFamily.Monospace, fontSize = 9.sp, fontWeight = FontWeight.Bold)
-                }
+                    containerColor = CyberGreenDark,
+                    contentColor = Color.White,
+                    visualHeight = 32.dp,
+                    horizontalPadding = 12.dp,
+                    testTag = "settings_mode_enable_${modeKey.lowercase()}"
+                )
             }
         }
-        Spacer(modifier = Modifier.height(4.dp))
-        Text(desc, color = Color.White, fontSize = 10.sp, lineHeight = 14.sp)
+        if (expanded) {
+            Text(
+                text = desc,
+                color = Color.White,
+                fontSize = 10.sp,
+                lineHeight = 14.sp,
+                modifier = Modifier.padding(start = 16.dp, bottom = 6.dp)
+            )
+        }
     }
 }
 

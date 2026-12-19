@@ -947,7 +947,14 @@ internal fun ColumnScope.VikaKeysModelsTabContent(
             .verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Text("1. ПРОВАЙДЕР И КЛЮЧ ДОСТУПА", color = TabGreen, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+        CompactSectionHeaderRow(
+            title = "1. ПРОВАЙДЕР И КЛЮЧ ДОСТУПА",
+            accent = TabGreen,
+            helpTitle = "Хранение ключей и особенности ${activeProvider.shortBadge}",
+            helpBody = "${activeProvider.noteRu}\n\nКаждый провайдер хранится в отдельном AES-256-GCM слоте KeyStore (${if (isStrongBoxSupported) "аппаратный чип StrongBox" else "защищённая среда TEE"}).",
+            helpTestTag = "vika_keys_sec1_help_btn",
+            helpDialogTag = "vika_keys_sec1_help_dialog"
+        )
 
         ProviderTriangleDropdown(
             activeProvider = activeProvider,
@@ -958,12 +965,6 @@ internal fun ColumnScope.VikaKeysModelsTabContent(
             compact = false,
             modifier = Modifier.fillMaxWidth(),
             onSelectProvider = onSelectProvider
-        )
-
-        Text(
-            "${activeProvider.noteRu}\nКаждый провайдер хранится в отдельном слоте KeyStore (${if (isStrongBoxSupported) "аппаратный чип" else "защищённая среда"}).",
-            color = TabMuted,
-            fontSize = 10.sp
         )
 
         if (activeProvider.requiresAccountId || activeProvider.requiresCustomBaseUrl) {
@@ -1074,7 +1075,7 @@ internal fun ColumnScope.VikaKeysModelsTabContent(
                 shape = RoundedCornerShape(10.dp),
                 modifier = Modifier.weight(1f).height(48.dp).testTag("byok_save_key_btn")
             ) {
-                Text("СОХРАНИТЬ + МОДЕЛИ", color = Color.White, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 10.sp)
+                Text("СОХРАНИТЬ", color = Color.White, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 10.sp)
             }
 
             if (hasKey) {
@@ -1108,11 +1109,22 @@ internal fun ColumnScope.VikaKeysModelsTabContent(
 
         HorizontalDivider(color = TabBorder)
 
-        Text("1Б. ЗАШИФРОВАННЫЙ КАНАЛ (ТЛС / ТОР СОКС5)", color = TabCyan, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 11.sp)
-        Text(
-            text = "Все запросы идут только по шифрованному каналу без сетевого кеша, без перенаправлений и со скрытым заголовком. Тор-клиент в системе: ${if (isOrbotInstalled) "НАЙДЕН ✅" else "не установлен"}.",
-            color = TabMuted,
-            fontSize = 10.sp
+        CompactSectionHeaderRow(
+            title = "1Б. КАНАЛ (TLS / TOR SOCKS5)",
+            accent = TabCyan,
+            helpTitle = "Шифрованный канал связи",
+            helpBody = "Все запросы идут только по шифрованному каналу (TLS 1.3/1.2) без сетевого кеша, cookie и редиректов.\n\nТор-клиент (Orbot) в системе: ${if (isOrbotInstalled) "НАЙДЕН ✅" else "не установлен"}.",
+            helpTestTag = "vika_keys_sec1b_help_btn",
+            trailing = {
+                Text(
+                    text = if (isOrbotInstalled) "Tor OK" else "Нет Tor",
+                    color = if (isOrbotInstalled) TabGreen else TabMuted,
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 9.sp,
+                    modifier = Modifier.padding(end = 4.dp)
+                )
+            }
         )
         FlowRow(
             modifier = Modifier
@@ -1222,7 +1234,7 @@ internal fun ColumnScope.VikaKeysModelsTabContent(
                     modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("byok_probe_proxy_btn")
                 ) {
                     Text(
-                        text = if (isProbingProxy) "ПРОВЕРКА..." else "🔌 ПРОВЕРИТЬ ПРОКСИ",
+                        text = if (isProbingProxy) "ПРОВЕРКА..." else "🔌 ПРОКСИ",
                         color = TabCyan,
                         fontFamily = FontFamily.Monospace,
                         fontWeight = FontWeight.Bold,
@@ -1443,68 +1455,81 @@ internal fun ColumnScope.VikaKeysModelsTabContent(
 
         HorizontalDivider(color = TabBorder)
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+        CollapsibleSectionCard(
+            title = "3. РОЛЬ И ИНСТРУКЦИЯ ВИКИ",
+            badgeText = activeRole.titleRu,
+            badgeColor = TabCyan,
+            accent = TabGreen,
+            borderColor = TabBorder,
+            containerColor = TabCard,
+            initiallyExpanded = false,
+            helpTitle = "Роль и системный промпт",
+            helpBody = "Выбери пресет роли или отредактируй системную инструкцию для Вики. При переключении провайдера роль сохраняется.",
+            headerTestTag = "vika_keys_sec3_header"
         ) {
-            Text("3. РОЛЬ И ИНСТРУКЦИЯ ВИКИ", color = TabGreen, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-            TextButton(
-                onClick = {
-                    ByokManager.selectRolePreset(context, VikaRolePreset.VIKA_BASE)
-                    onStatusMessage("ИНСТРУКЦИЯ СБРОШЕНА НА БАЗУ ВИКИ")
-                }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End
             ) {
-                Text("СБРОС", color = TabCyan, fontFamily = FontFamily.Monospace, fontSize = 10.sp)
-            }
-        }
-
-        RoleTriangleDropdown(
-            activeRole = activeRole,
-            buttonTag = "vika_keys_role_dropdown_btn",
-            compact = false,
-            modifier = Modifier.fillMaxWidth(),
-            onSelectRole = onSelectRole
-        )
-
-        FlowRow(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            VikaRolePreset.values().filter { it != VikaRolePreset.CUSTOM }.forEach { preset ->
-                val isRoleSel = activeRole == preset
-                VikaSelectableChip(
-                    label = preset.titleRu,
-                    selected = isRoleSel,
-                    accent = TabCyan
+                TextButton(
+                    onClick = {
+                        ByokManager.selectRolePreset(context, VikaRolePreset.VIKA_BASE)
+                        onStatusMessage("ИНСТРУКЦИЯ СБРОШЕНА НА БАЗУ ВИКИ")
+                    },
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp)
                 ) {
-                    onSelectRole(preset)
+                    Text("СБРОС", color = TabCyan, fontFamily = FontFamily.Monospace, fontSize = 10.sp)
                 }
             }
-        }
 
-        OutlinedTextField(
-            value = customPrompt,
-            onValueChange = { ByokManager.saveCustomPrompt(context, it) },
-            minLines = 4,
-            maxLines = 8,
-            modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp, max = 180.dp),
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedBorderColor = TabGreen,
-                unfocusedBorderColor = TabBorder,
-                focusedTextColor = Color.White,
-                unfocusedTextColor = Color.White
+            RoleTriangleDropdown(
+                activeRole = activeRole,
+                buttonTag = "vika_keys_role_dropdown_btn",
+                compact = false,
+                modifier = Modifier.fillMaxWidth(),
+                onSelectRole = onSelectRole
             )
-        )
+
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                VikaRolePreset.values().filter { it != VikaRolePreset.CUSTOM }.forEach { preset ->
+                    val isRoleSel = activeRole == preset
+                    VikaSelectableChip(
+                        label = preset.titleRu,
+                        selected = isRoleSel,
+                        accent = TabCyan
+                    ) {
+                        onSelectRole(preset)
+                    }
+                }
+            }
+
+            OutlinedTextField(
+                value = customPrompt,
+                onValueChange = { ByokManager.saveCustomPrompt(context, it) },
+                minLines = 4,
+                maxLines = 8,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp, max = 180.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = TabGreen,
+                    unfocusedBorderColor = TabBorder,
+                    focusedTextColor = Color.White,
+                    unfocusedTextColor = Color.White
+                )
+            )
+        }
 
         HorizontalDivider(color = TabBorder)
 
-        Text("3Б. ГЛУБИНА РАССУЖДЕНИЯ ИИ", color = TabGreen, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-        Text(
-            text = "Авто = быстрый баланс; Лёгкое/Среднее/Максимум — глубже думает (на неподдерживаемых моделях отключается автоматически).",
-            color = TabMuted,
-            fontSize = 10.sp
+        CompactSectionHeaderRow(
+            title = "3Б. ГЛУБИНА РАССУЖДЕНИЯ ИИ",
+            accent = TabGreen,
+            helpTitle = "Как работает уровень рассуждения",
+            helpBody = "Авто = быстрый баланс; Лёгкое/Среднее/Максимум — глубже думает (показываются только реально поддерживаемые выбранной моделью уровни, на прямых моделях автоматически отключается).",
+            helpTestTag = "vika_keys_sec3b_help_btn"
         )
         ReasoningTriangleDropdown(
             activeProvider = activeProvider,
@@ -1518,42 +1543,41 @@ internal fun ColumnScope.VikaKeysModelsTabContent(
 
         HorizontalDivider(color = TabBorder)
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+        CollapsibleSectionCard(
+            title = "4. СЕТЕВОЙ ЖУРНАЛ",
+            badgeText = "${httpLogs.size}",
+            badgeColor = if (httpLogs.isEmpty()) TabMuted else TabCyan,
+            accent = TabCyan,
+            borderColor = TabBorder,
+            containerColor = TabCard,
+            initiallyExpanded = false,
+            helpTitle = "Сетевой журнал без ключей",
+            helpBody = "Кольцевой журнал HTTP-запросов текущей сессии. API-ключи и секретные заголовки вырезаются автоматически перед записью.",
+            headerTestTag = "vika_keys_sec4_header"
         ) {
-            Text(
-                "4. СЕТЕВОЙ ЖУРНАЛ (${httpLogs.size}, БЕЗ КЛЮЧЕЙ)",
-                color = TabCyan,
-                fontFamily = FontFamily.Monospace,
-                fontWeight = FontWeight.Bold,
-                fontSize = 11.sp
-            )
             if (httpLogs.isNotEmpty()) {
-                TextButton(onClick = {
-                    val txt = httpLogs.joinToString("\n") { l ->
-                        val ts = SimpleDateFormat("HH:mm:ss", Locale.US).format(Date(l.timestampMs))
-                        "[$ts] ${l.method} ${l.endpoint} -> Код ${l.httpCode} (${l.latencyMs} мс): ${l.detail}"
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    TextButton(
+                        onClick = {
+                            val txt = httpLogs.joinToString("\n") { l ->
+                                val ts = SimpleDateFormat("HH:mm:ss", Locale.US).format(Date(l.timestampMs))
+                                "[$ts] ${l.method} ${l.endpoint} -> Код ${l.httpCode} (${l.latencyMs} мс): ${l.detail}"
+                            }
+                            SecureClipboard.copySensitive(context, "Сетевой журнал Вики", txt)
+                            onStatusMessage("ЖУРНАЛ СКОПИРОВАН (45с)")
+                        },
+                        modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                    ) {
+                        Text("КОПИЯ", color = TabGreen, fontFamily = FontFamily.Monospace, fontSize = 10.sp)
                     }
-                    SecureClipboard.copySensitive(context, "Сетевой журнал Вики", txt)
-                    onStatusMessage("ЖУРНАЛ СКОПИРОВАН (45с)")
-                }) {
-                    Text("КОПИРОВАТЬ", color = TabGreen, fontFamily = FontFamily.Monospace, fontSize = 10.sp)
                 }
             }
-        }
-        if (httpLogs.isEmpty()) {
-            Text("Пока нет сетевых запросов в текущей сессии.", color = TabMuted, fontSize = 10.sp)
-        } else {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(TabCard, RoundedCornerShape(8.dp))
-                    .border(1.dp, TabBorder, RoundedCornerShape(8.dp))
-                    .padding(8.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
+            if (httpLogs.isEmpty()) {
+                Text("Пока нет сетевых запросов в текущей сессии.", color = TabMuted, fontSize = 10.sp)
+            } else {
                 httpLogs.take(10).forEach { l ->
                     val ts = SimpleDateFormat("HH:mm:ss", Locale.US).format(Date(l.timestampMs))
                     val codeColor = if (l.httpCode in 200..299) TabGreen else TabRed

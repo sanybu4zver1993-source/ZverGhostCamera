@@ -26,6 +26,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -141,7 +142,7 @@ fun PcbLabDialog(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
                         Icon(Icons.Default.Memory, contentDescription = "Лаборатория плат", tint = PcbCyan, modifier = Modifier.size(20.dp))
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
@@ -149,14 +150,24 @@ fun PcbLabDialog(
                             color = PcbCyan,
                             fontFamily = FontFamily.Monospace,
                             fontWeight = FontWeight.Bold,
-                            fontSize = 13.sp
+                            fontSize = 13.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
-                    IconButton(
-                        onClick = onDismiss,
-                        modifier = Modifier.size(48.dp).testTag("pcb_close_btn")
-                    ) {
-                        Icon(Icons.Default.Close, contentDescription = "Закрыть", tint = PcbMuted)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        CompactInfoHelpButton(
+                            title = "Лаборатория плат",
+                            body = "• ПЛАТА: локальный поиск мостиков припоя, тусклой/холодной пайки и мест прогара.\n• OCR ЧИПЫ: оффлайн ML Kit распознаёт маркировку микросхем и позиционные метки (U1, R12, C5).\n• SMD КОДЫ: декодер EIA-3/4, RKM, EIA-96 1% и 4-полосных резисторов.\n• Наведи камеру с макро/2x–4x на плату или открой кадр из Сейфа.",
+                            accent = PcbCyan,
+                            testTag = "pcb_header_help_btn"
+                        )
+                        IconButton(
+                            onClick = onDismiss,
+                            modifier = Modifier.size(48.dp).testTag("pcb_close_btn")
+                        ) {
+                            Icon(Icons.Default.Close, contentDescription = "Закрыть", tint = PcbMuted)
+                        }
                     }
                 }
 
@@ -227,7 +238,7 @@ fun PcbLabDialog(
                                     modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp).testTag("pcb_capture_btn")
                                 ) {
                                     Text(
-                                        if (isBusy) "АНАЛИЗ ПЛАТЫ..." else "📸 СНЯТЬ ПЛАТУ С КАМЕРЫ (ОЗУ)",
+                                        if (isBusy) "АНАЛИЗ ПЛАТЫ..." else "📸 СНЯТЬ ПЛАТУ",
                                         color = Color.Black,
                                         fontFamily = FontFamily.Monospace,
                                         fontWeight = FontWeight.Bold,
@@ -324,11 +335,11 @@ fun PcbLabDialog(
                                         modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp)
                                     ) {
                                         Text(
-                                            "В СЕЙФ (КОПИЯ)",
+                                            "В СЕЙФ",
                                             color = Color.Black,
                                             fontFamily = FontFamily.Monospace,
                                             fontWeight = FontWeight.Bold,
-                                            fontSize = 9.sp,
+                                            fontSize = 10.sp,
                                             maxLines = 1,
                                             softWrap = false
                                         )
@@ -403,11 +414,14 @@ fun PcbLabDialog(
                                     )
                                 }
                                 if (ocr.rawText.isNotBlank()) {
-                                    OutlinedButton(onClick = {
-                                        SecureClipboard.copySensitive(context, "PCB OCR", ocr.rawText)
-                                        statusText = "ТЕКСТ ПЛАТЫ СКОПИРОВАН (45с)"
-                                    }) {
-                                        Text("КОПИРОВАТЬ ВСЁ OCR", color = PcbGreen, fontFamily = FontFamily.Monospace, fontSize = 10.sp)
+                                    OutlinedButton(
+                                        onClick = {
+                                            SecureClipboard.copySensitive(context, "PCB OCR", ocr.rawText)
+                                            statusText = "ТЕКСТ ПЛАТЫ СКОПИРОВАН (45с)"
+                                        },
+                                        modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                                    ) {
+                                        Text("КОПИЯ OCR", color = PcbGreen, fontFamily = FontFamily.Monospace, fontSize = 10.sp)
                                     }
                                     Text(ocr.rawText, color = PcbMuted, fontFamily = FontFamily.Monospace, fontSize = 9.sp)
                                 }
@@ -478,9 +492,14 @@ fun PcbLabDialog(
                             Text("4-ПОЛОСНЫЙ ЦВЕТОВОЙ РЕЗИСТОР:", color = PcbAmber, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 11.sp)
                             val digitBands = PcbInspectorEngine.ColorBand.values().filter { it.digit != null }
                             val multBands = PcbInspectorEngine.ColorBand.values().filter { it.multiplier != null }
-                            BandRowSelector("1-я цифра", band1, digitBands) { band1 = it }
-                            BandRowSelector("2-я цифра", band2, digitBands) { band2 = it }
-                            BandRowSelector("Множитель", bandMult, multBands) { bandMult = it }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                BandDropdownSelector("1-я", band1, digitBands, Modifier.weight(1f), "pcb_band1_btn") { band1 = it }
+                                BandDropdownSelector("2-я", band2, digitBands, Modifier.weight(1f), "pcb_band2_btn") { band2 = it }
+                                BandDropdownSelector("Множ.", bandMult, multBands, Modifier.weight(1f), "pcb_bandmult_btn") { bandMult = it }
+                            }
                             Text(
                                 "ИТОГ: ${colorResult.primaryValueRu} (${colorResult.tolerance})",
                                 color = PcbAmber,
@@ -497,37 +516,69 @@ fun PcbLabDialog(
 }
 
 @Composable
-private fun BandRowSelector(
+private fun BandDropdownSelector(
     label: String,
     selected: PcbInspectorEngine.ColorBand,
     options: List<PcbInspectorEngine.ColorBand>,
+    modifier: Modifier = Modifier,
+    testTag: String,
     onSelect: (PcbInspectorEngine.ColorBand) -> Unit
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-        Text("$label: ${selected.labelRu}", color = PcbMuted, fontFamily = FontFamily.Monospace, fontSize = 10.sp)
+    var expanded by remember { mutableStateOf(false) }
+    Box(modifier = modifier) {
         Row(
-            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+            modifier = Modifier
+                .fillMaxWidth()
+                .minimumInteractiveComponentSize()
+                .defaultMinSize(minHeight = 48.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(PcbSurface)
+                .border(1.dp, if (expanded) PcbAmber else PcbBorder, RoundedCornerShape(8.dp))
+                .clickable { expanded = true }
+                .padding(horizontal = 8.dp, vertical = 6.dp)
+                .testTag(testTag)
         ) {
-            options.forEach { b ->
-                val sel = b == selected
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .defaultMinSize(minHeight = 48.dp)
-                        .clip(RoundedCornerShape(5.dp))
-                        .background(if (sel) PcbAmber else PcbSurface)
-                        .border(1.dp, if (sel) PcbAmber else PcbBorder, RoundedCornerShape(5.dp))
-                        .clickable { onSelect(b) }
-                        .padding(horizontal = 8.dp, vertical = 6.dp)
-                ) {
-                    Text(
-                        text = b.labelRu,
-                        color = if (sel) Color.Black else Color.White,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 9.sp
-                    )
-                }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(label, color = PcbMuted, fontFamily = FontFamily.Monospace, fontSize = 8.sp, maxLines = 1)
+                Text(
+                    selected.labelRu,
+                    color = PcbAmber,
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 10.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Text(
+                text = if (expanded) "▲" else "▼",
+                color = PcbAmber,
+                fontFamily = FontFamily.Monospace,
+                fontSize = 10.sp
+            )
+        }
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+            modifier = Modifier.background(PcbSurface)
+        ) {
+            options.forEach { band ->
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            text = band.labelRu,
+                            color = if (band == selected) PcbAmber else Color.White,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 11.sp
+                        )
+                    },
+                    onClick = {
+                        onSelect(band)
+                        expanded = false
+                    }
+                )
             }
         }
     }

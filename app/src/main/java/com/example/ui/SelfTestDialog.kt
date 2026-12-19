@@ -1,8 +1,10 @@
 package com.example.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -113,7 +115,7 @@ fun SelfTestDialog(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
                         Icon(Icons.Default.Build, contentDescription = "Самодиагностика", tint = CyberCyan, modifier = Modifier.size(20.dp))
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
@@ -121,14 +123,24 @@ fun SelfTestDialog(
                             color = CyberCyan,
                             fontFamily = FontFamily.Monospace,
                             fontWeight = FontWeight.Bold,
-                            fontSize = 14.sp
+                            fontSize = 14.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
-                    IconButton(
-                        onClick = onDismiss,
-                        modifier = Modifier.size(48.dp).testTag("selftest_close_btn")
-                    ) {
-                        Icon(Icons.Default.Close, contentDescription = "Закрыть", tint = CyberMuted)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        CompactInfoHelpButton(
+                            title = "Самодиагностика ZVER",
+                            body = "• Нажми на любой узел (▶/▼), чтобы раскрыть подробную диагностику.\n• ЭТАЛОН: фиксирует текущие системные файлы и флаги OPSEC как доверенную базу.\n• ПЕСОЧНИЦА: проверяет изолированный процесс :sandbox_media для грязных файлов.\n• ПОВТОР / КОПИЯ: перезапуск проверок и копирование отчёта (буфер очистится через 45 с).",
+                            accent = CyberCyan,
+                            testTag = "selftest_header_help_btn"
+                        )
+                        IconButton(
+                            onClick = onDismiss,
+                            modifier = Modifier.size(48.dp).testTag("selftest_close_btn")
+                        ) {
+                            Icon(Icons.Default.Close, contentDescription = "Закрыть", tint = CyberMuted)
+                        }
                     }
                 }
 
@@ -183,7 +195,7 @@ fun SelfTestDialog(
                             .verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        report?.items?.forEach { item ->
+                        report?.items?.forEachIndexed { idx, item ->
                             val statusColor = when (item.status) {
                                 SelfTestEngine.CheckStatus.PASS -> CyberGreen
                                 SelfTestEngine.CheckStatus.WARN -> CyberAmber
@@ -194,13 +206,18 @@ fun SelfTestDialog(
                                 SelfTestEngine.CheckStatus.WARN -> Icons.Default.Warning
                                 SelfTestEngine.CheckStatus.FAIL -> Icons.Default.Error
                             }
+                            var expanded by remember(item.id) {
+                                mutableStateOf(item.status == SelfTestEngine.CheckStatus.FAIL)
+                            }
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(8.dp))
                                     .background(CyberSurface)
                                     .border(1.dp, statusColor.copy(alpha = 0.45f), RoundedCornerShape(8.dp))
+                                    .clickable { expanded = !expanded }
                                     .padding(10.dp)
+                                    .testTag("selftest_item_$idx")
                             ) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
@@ -208,6 +225,14 @@ fun SelfTestDialog(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = if (expanded) "▼" else "▶",
+                                            color = statusColor,
+                                            fontFamily = FontFamily.Monospace,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 10.sp
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
                                         Icon(statusIcon, contentDescription = item.status.badgeRu, tint = statusColor, modifier = Modifier.size(16.dp))
                                         Spacer(modifier = Modifier.width(6.dp))
                                         Text(
@@ -215,9 +240,12 @@ fun SelfTestDialog(
                                             color = Color.White,
                                             fontFamily = FontFamily.Monospace,
                                             fontWeight = FontWeight.Bold,
-                                            fontSize = 11.sp
+                                            fontSize = 11.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                     }
+                                    Spacer(modifier = Modifier.width(6.dp))
                                     Text(
                                         text = item.status.badgeRu,
                                         color = Color.Black,
@@ -232,7 +260,15 @@ fun SelfTestDialog(
                                 }
                                 Spacer(modifier = Modifier.height(4.dp))
                                 Text(item.summary, color = statusColor, fontFamily = FontFamily.Monospace, fontSize = 10.sp)
-                                Text(item.detail, color = CyberMuted, fontFamily = FontFamily.Monospace, fontSize = 9.sp)
+                                AnimatedVisibility(visible = expanded) {
+                                    Text(
+                                        text = item.detail,
+                                        color = CyberMuted,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontSize = 9.sp,
+                                        modifier = Modifier.padding(top = 4.dp)
+                                    )
+                                }
                             }
                         }
                     }
@@ -279,7 +315,7 @@ fun SelfTestDialog(
                             .testTag("selftest_save_opsec_baseline_btn")
                     ) {
                         Text(
-                            text = "📌 ЭТАЛОН OPSEC",
+                            text = "📌 ЭТАЛОН",
                             color = CyberCyan,
                             fontFamily = FontFamily.Monospace,
                             fontSize = 10.sp,
@@ -313,7 +349,7 @@ fun SelfTestDialog(
                             .testTag("selftest_probe_quarantine_btn")
                     ) {
                         Text(
-                            text = if (isProbingSandbox) "ПРОБА..." else "🧪 ПРОБА :sandbox_media",
+                            text = if (isProbingSandbox) "ПРОБА..." else "🧪 ПЕСОЧНИЦА",
                             color = CyberGreen,
                             fontFamily = FontFamily.Monospace,
                             fontSize = 10.sp,
@@ -373,7 +409,7 @@ fun SelfTestDialog(
                     ) {
                         Icon(Icons.Default.ContentCopy, contentDescription = "Копировать", tint = CyberGreen, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("КОПИРОВАТЬ", color = CyberGreen, fontFamily = FontFamily.Monospace, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                        Text("КОПИЯ", color = CyberGreen, fontFamily = FontFamily.Monospace, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                     }
                     Button(
                         onClick = { runCheck() },
@@ -384,7 +420,7 @@ fun SelfTestDialog(
                     ) {
                         Icon(Icons.Default.Refresh, contentDescription = "Повтор", tint = CyberCyan, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("ПРОВЕРИТЬ", color = CyberCyan, fontFamily = FontFamily.Monospace, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                        Text("ПОВТОР", color = CyberCyan, fontFamily = FontFamily.Monospace, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                     }
                 }
             }

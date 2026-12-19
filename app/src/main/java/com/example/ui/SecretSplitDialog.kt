@@ -100,66 +100,55 @@ fun SecretSplitDialog(
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-                    IconButton(
-                        onClick = onDismiss,
-                        modifier = Modifier.size(48.dp).testTag("split_key_close_btn")
-                    ) {
-                        Icon(Icons.Default.Close, contentDescription = "Закрыть", tint = SplitMuted)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        CompactInfoHelpButton(
+                            title = "Сплит-ключ GF256 (Шамир)",
+                            body = "• Пороговое разделение мастер-пароля .ZVB или стего-ключа по схеме Шамира над полем GF(256).\n• Одна доля сама по себе не раскрывает ни одного бита секрета.\n• Любые K выбранных долей полностью восстанавливают исходный ключ.",
+                            accent = SplitAmber,
+                            testTag = "split_header_help_btn"
+                        )
+                        IconButton(
+                            onClick = onDismiss,
+                            modifier = Modifier.size(48.dp).testTag("split_key_close_btn")
+                        ) {
+                            Icon(Icons.Default.Close, contentDescription = "Закрыть", tint = SplitMuted)
+                        }
                     }
                 }
 
-                Text(
-                    text = "Пороговое разделение мастер-пароля .ZVB или стего-ключа: 1 доля не даёт ничего, любые K долей восстанавливают точный секрет.",
-                    color = SplitMuted,
-                    fontSize = 10.sp,
-                    modifier = Modifier.padding(bottom = 8.dp)
-                )
+                Spacer(modifier = Modifier.height(4.dp))
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Text(
-                        text = "✂️ РАЗБИТЬ КЛЮЧ",
-                        color = if (isCreateMode) Color.Black else SplitMuted,
-                        fontFamily = FontFamily.Monospace,
-                        fontWeight = FontWeight.Bold,
+                    CompactPillButton(
+                        label = "✂️ РАЗБИТЬ",
+                        onClick = {
+                            isCreateMode = true
+                            errorMsg = null
+                        },
+                        containerColor = if (isCreateMode) SplitCyan else SplitSurface,
+                        contentColor = if (isCreateMode) Color.Black else SplitMuted,
+                        borderColor = if (isCreateMode) SplitCyan else SplitBorder,
+                        visualHeight = 34.dp,
                         fontSize = 10.sp,
-                        maxLines = 1,
-                        softWrap = false,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(if (isCreateMode) SplitCyan else SplitSurface)
-                            .border(1.dp, if (isCreateMode) SplitCyan else SplitBorder, RoundedCornerShape(6.dp))
-                            .clickable {
-                                isCreateMode = true
-                                errorMsg = null
-                            }
-                            .padding(vertical = 8.dp, horizontal = 6.dp)
-                            .testTag("split_mode_create")
+                        testTag = "split_mode_create",
+                        modifier = Modifier.weight(1f)
                     )
-                    Text(
-                        text = "🧩 СОБРАТЬ ДОЛИ",
-                        color = if (!isCreateMode) Color.Black else SplitMuted,
-                        fontFamily = FontFamily.Monospace,
-                        fontWeight = FontWeight.Bold,
+                    CompactPillButton(
+                        label = "🧩 СОБРАТЬ",
+                        onClick = {
+                            isCreateMode = false
+                            errorMsg = null
+                        },
+                        containerColor = if (!isCreateMode) SplitGreen else SplitSurface,
+                        contentColor = if (!isCreateMode) Color.Black else SplitMuted,
+                        borderColor = if (!isCreateMode) SplitGreen else SplitBorder,
+                        visualHeight = 34.dp,
                         fontSize = 10.sp,
-                        maxLines = 1,
-                        softWrap = false,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(if (!isCreateMode) SplitGreen else SplitSurface)
-                            .border(1.dp, if (!isCreateMode) SplitGreen else SplitBorder, RoundedCornerShape(6.dp))
-                            .clickable {
-                                isCreateMode = false
-                                errorMsg = null
-                            }
-                            .padding(vertical = 8.dp, horizontal = 6.dp)
-                            .testTag("split_mode_combine")
+                        testTag = "split_mode_combine",
+                        modifier = Modifier.weight(1f)
                     )
                 }
 
@@ -202,22 +191,16 @@ fun SecretSplitDialog(
                         ) {
                             listOf(2 to 3, 2 to 4, 3 to 5).forEach { (k, n) ->
                                 val selected = schemePair == (k to n)
-                                Text(
-                                    text = "$k из $n",
-                                    color = if (selected) Color.Black else SplitCyan,
-                                    fontFamily = FontFamily.Monospace,
-                                    fontWeight = FontWeight.Bold,
+                                CompactPillButton(
+                                    label = "$k из $n",
+                                    onClick = { schemePair = k to n },
+                                    containerColor = if (selected) SplitAmber else SplitSurface,
+                                    contentColor = if (selected) Color.Black else SplitCyan,
+                                    borderColor = if (selected) SplitAmber else SplitBorder,
+                                    visualHeight = 34.dp,
                                     fontSize = 10.sp,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    textAlign = TextAlign.Center,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .clip(RoundedCornerShape(6.dp))
-                                        .background(if (selected) SplitAmber else SplitSurface)
-                                        .border(1.dp, if (selected) SplitAmber else SplitBorder, RoundedCornerShape(6.dp))
-                                        .clickable { schemePair = k to n }
-                                        .padding(vertical = 8.dp, horizontal = 6.dp)
+                                    testTag = "split_scheme_${k}_${n}",
+                                    modifier = Modifier.weight(1f)
                                 )
                             }
                         }
@@ -241,7 +224,7 @@ fun SecretSplitDialog(
                             modifier = Modifier.fillMaxWidth().height(48.dp).testTag("split_generate_btn")
                         ) {
                             Text(
-                                text = "СГЕНЕРИРОВАТЬ ${schemePair.second} ДОЛЕЙ (ПОРОГ ${schemePair.first})",
+                                text = "РАЗБИТЬ (${schemePair.first}/${schemePair.second})",
                                 color = Color.Black,
                                 fontFamily = FontFamily.Monospace,
                                 fontWeight = FontWeight.Bold,

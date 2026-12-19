@@ -52,59 +52,46 @@ internal fun VaultContourTabsRow(state: GhostVaultUiState) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(bottom = 6.dp),
+            .padding(bottom = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         val diskCountStr = if (state.isVaultLoading && !state.hasLoadedVaultOnce) "…" else state.vaultFiles.size.toString()
         val diskSel = state.activeTab == VaultTab.DISK
-        Text(
-            text = ".GCF ($diskCountStr)",
-            color = if (diskSel) Color.Black else VaultTheme.Muted,
-            fontFamily = FontFamily.Monospace,
-            fontWeight = FontWeight.Bold,
-            fontSize = 10.sp,
-            textAlign = TextAlign.Center,
-            modifier = Modifier
-                .weight(1f)
-                .clip(RoundedCornerShape(6.dp))
-                .background(if (diskSel) VaultTheme.Green else VaultTheme.Surface)
-                .border(1.dp, if (diskSel) VaultTheme.Green else VaultTheme.Border, RoundedCornerShape(6.dp))
-                .clickable { state.activeTab = VaultTab.DISK }
-                .padding(vertical = 6.dp)
+        CompactPillButton(
+            label = ".GCF ($diskCountStr)",
+            onClick = { state.activeTab = VaultTab.DISK },
+            containerColor = if (diskSel) VaultTheme.Green else VaultTheme.Surface,
+            contentColor = if (diskSel) Color.Black else VaultTheme.Muted,
+            borderColor = if (diskSel) VaultTheme.Green else VaultTheme.Border,
+            visualHeight = 32.dp,
+            horizontalPadding = 6.dp,
+            testTag = "vault_tab_disk",
+            modifier = Modifier.weight(1f)
         )
         val ramSel = state.activeTab == VaultTab.RAM
-        Text(
-            text = "ОЗУ (${state.ramShots.size})",
-            color = if (ramSel) Color.Black else VaultTheme.Cyan,
-            fontFamily = FontFamily.Monospace,
-            fontWeight = FontWeight.Bold,
-            fontSize = 10.sp,
-            textAlign = TextAlign.Center,
-            modifier = Modifier
-                .weight(1f)
-                .clip(RoundedCornerShape(6.dp))
-                .background(if (ramSel) VaultTheme.Cyan else VaultTheme.Surface)
-                .border(1.dp, if (ramSel) VaultTheme.Cyan else VaultTheme.Border, RoundedCornerShape(6.dp))
-                .clickable { state.activeTab = VaultTab.RAM }
-                .padding(vertical = 6.dp)
+        CompactPillButton(
+            label = "ОЗУ (${state.ramShots.size})",
+            onClick = { state.activeTab = VaultTab.RAM },
+            containerColor = if (ramSel) VaultTheme.Cyan else VaultTheme.Surface,
+            contentColor = if (ramSel) Color.Black else VaultTheme.Cyan,
+            borderColor = if (ramSel) VaultTheme.Cyan else VaultTheme.Border,
+            visualHeight = 32.dp,
+            horizontalPadding = 6.dp,
+            testTag = "vault_tab_ram",
+            modifier = Modifier.weight(1f)
         )
         val monoCountStr = if (state.isVaultLoading && !state.hasLoadedVaultOnce) "…" else state.monoRecords.size.toString()
         val monoSel = state.activeTab == VaultTab.MONOLITH
-        Text(
-            text = "МОНОЛИТ ($monoCountStr)",
-            color = if (monoSel) Color.Black else VaultTheme.Amber,
-            fontFamily = FontFamily.Monospace,
-            fontWeight = FontWeight.Bold,
-            fontSize = 10.sp,
-            textAlign = TextAlign.Center,
-            modifier = Modifier
-                .weight(1f)
-                .clip(RoundedCornerShape(6.dp))
-                .background(if (monoSel) VaultTheme.Amber else VaultTheme.Surface)
-                .border(1.dp, if (monoSel) VaultTheme.Amber else VaultTheme.Border, RoundedCornerShape(6.dp))
-                .clickable { state.activeTab = VaultTab.MONOLITH }
-                .padding(vertical = 6.dp)
-                .testTag("vault_tab_monolith")
+        CompactPillButton(
+            label = "МОНОЛИТ ($monoCountStr)",
+            onClick = { state.activeTab = VaultTab.MONOLITH },
+            containerColor = if (monoSel) VaultTheme.Amber else VaultTheme.Surface,
+            contentColor = if (monoSel) Color.Black else VaultTheme.Amber,
+            borderColor = if (monoSel) VaultTheme.Amber else VaultTheme.Border,
+            visualHeight = 32.dp,
+            horizontalPadding = 6.dp,
+            testTag = "vault_tab_monolith",
+            modifier = Modifier.weight(1f)
         )
     }
 }
@@ -125,27 +112,36 @@ internal fun ColumnScope.VaultMonolithTabContent(
             st.physicalSparseBytes >= 0L -> "разреж. факт ${StorageBudget.formatSizeHuman(st.physicalSparseBytes)}"
             else -> "логич. ${fileMb} МБ"
         }
-        Column(
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(bottom = 6.dp)
                 .background(VaultTheme.Surface, RoundedCornerShape(6.dp))
                 .border(1.dp, VaultTheme.Amber.copy(alpha = 0.45f), RoundedCornerShape(6.dp))
-                .padding(horizontal = 10.dp, vertical = 6.dp)
-                .testTag("vault_mono_stats_banner")
+                .padding(start = 10.dp, end = 2.dp, top = 4.dp, bottom = 4.dp)
+                .testTag("vault_mono_stats_banner"),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                text = "ЗОНА ${st.volume.name} [${st.allocationMode.badgeRu}] • ЗАПИСЕЙ: ${st.recordCount} • ДАННЫЕ: $usedKb КБ / $capMb МБ",
-                color = VaultTheme.Amber,
-                fontFamily = FontFamily.Monospace,
-                fontWeight = FontWeight.Bold,
-                fontSize = 10.sp
-            )
-            Text(
-                text = "Контейнер storage_block.bin: ${if (st.containerExists) "${fileMb} МБ ($sparseLabel) • Подпись ECDSA" else "не создан • ${state.freeSpaceBadge}"}",
-                color = VaultTheme.Muted,
-                fontFamily = FontFamily.Monospace,
-                fontSize = 9.sp
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "ЗОНА ${st.volume.name} [${st.allocationMode.badgeRu}] • ${st.recordCount} зап. • $usedKb КБ / $capMb МБ",
+                    color = VaultTheme.Amber,
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 10.sp
+                )
+                Text(
+                    text = "storage_block.bin: ${if (st.containerExists) "${fileMb} МБ ($sparseLabel)" else "не создан • ${state.freeSpaceBadge}"}",
+                    color = VaultTheme.Muted,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 9.sp
+                )
+            }
+            CompactInfoHelpButton(
+                title = "Монолитный контейнер ECDSA",
+                body = "Все новые снимки автоматически зеркалируются в скрытую разреженную зону storage_block.bin (128M / 256M / 1G) с цифровой подписью ECDSA.",
+                accent = VaultTheme.Amber,
+                testTag = "vault_mono_help_btn"
             )
         }
     }
@@ -281,12 +277,12 @@ internal fun ColumnScope.VaultMonolithTabContent(
     Button(
         onClick = { state.showWipeConfirm = true },
         colors = ButtonDefaults.buttonColors(containerColor = VaultTheme.Red),
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp),
         shape = RoundedCornerShape(6.dp)
     ) {
         Icon(Icons.Default.Warning, contentDescription = "Экстренный сброс", tint = Color.White, modifier = Modifier.size(16.dp))
         Spacer(modifier = Modifier.width(6.dp))
-        Text("УНИЧТОЖИТЬ МОНОЛИТ И КЛЮЧИ", fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, color = Color.White, fontSize = 11.sp)
+        Text("СБРОС МОНОЛИТА", fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, color = Color.White, fontSize = 11.sp)
     }
 }
 

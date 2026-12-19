@@ -130,55 +130,55 @@ fun StegoCarrierDialog(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "🕵️ СТЕГО-КОНТЕЙНЕР (PIXELKNOT)",
+                            text = "🕵️ СТЕГО-КОНТЕЙНЕР",
                             color = StegoCyan,
                             fontFamily = FontFamily.Monospace,
                             fontWeight = FontWeight.Bold,
                             fontSize = 13.sp
                         )
                         Text(
-                            text = "AES-256-GCM + RGB LSB в PNG без EXIF • ёмкость ${maxCapacity / 1024} КБ",
+                            text = "AES-256-GCM + RGB LSB • ёмкость ${maxCapacity / 1024} КБ",
                             color = StegoMuted,
                             fontFamily = FontFamily.Monospace,
                             fontSize = 10.sp
                         )
                     }
-                    IconButton(
-                        onClick = onDismiss,
-                        modifier = Modifier.size(48.dp).testTag("stego_close_btn")
-                    ) {
-                        Icon(Icons.Default.Close, contentDescription = "Закрыть", tint = StegoMuted)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        CompactInfoHelpButton(
+                            title = "Стего-контейнер (PixelKnot)",
+                            body = "• Секрет шифруется AES-256-GCM (PBKDF2 120k) и прячется в младшие биты пикселей (RGB LSB) чистого PNG без EXIF.\n• Доступная ёмкость текущего кадра: ${maxCapacity / 1024} КБ.\n• ⚠️ ВАЖНО: пересылай получившийся PNG только как «Файл / Документ» без сжатия — мессенджеры при фото-сжатии затирают LSB-пиксели.",
+                            accent = StegoCyan,
+                            testTag = "stego_header_help_btn"
+                        )
+                        IconButton(
+                            onClick = onDismiss,
+                            modifier = Modifier.size(48.dp).testTag("stego_close_btn")
+                        ) {
+                            Icon(Icons.Default.Close, contentDescription = "Закрыть", tint = StegoMuted)
+                        }
                     }
                 }
 
                 Spacer(modifier = Modifier.height(8.dp))
 
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("EMBED" to "🔒 ЗАШИТЬ СЕКРЕТ", "EXTRACT" to "🔓 ВЫТАЩИТЬ").forEach { (key, title) ->
+                    listOf("EMBED" to "🔒 ЗАШИТЬ", "EXTRACT" to "🔓 ИЗВЛЕЧЬ").forEach { (key, title) ->
                         val sel = mode == key
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(42.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(if (sel) StegoCyan else StegoCard)
-                                .border(1.dp, if (sel) StegoCyan else StegoBorder, RoundedCornerShape(10.dp))
-                                .clickable {
-                                    mode = key
-                                    statusText = null
-                                    isError = false
-                                }
-                                .testTag("stego_mode_${key.lowercase()}"),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = title,
-                                color = if (sel) Color.Black else StegoMuted,
-                                fontFamily = FontFamily.Monospace,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 11.sp
-                            )
-                        }
+                        CompactPillButton(
+                            label = title,
+                            onClick = {
+                                mode = key
+                                statusText = null
+                                isError = false
+                            },
+                            containerColor = if (sel) StegoCyan else StegoCard,
+                            contentColor = if (sel) Color.Black else StegoMuted,
+                            borderColor = if (sel) StegoCyan else StegoBorder,
+                            visualHeight = 36.dp,
+                            fontSize = 11.sp,
+                            testTag = "stego_mode_${key.lowercase()}",
+                            modifier = Modifier.weight(1f)
+                        )
                     }
                 }
 
@@ -209,7 +209,7 @@ fun StegoCarrierDialog(
                         OutlinedTextField(
                             value = secretNote,
                             onValueChange = { secretNote = it },
-                            label = { Text("Скрытый текст (ключи, координаты, заметка)", fontSize = 11.sp) },
+                            label = { Text("Скрытый текст (ключи, заметка)", fontSize = 11.sp) },
                             minLines = 3,
                             maxLines = 6,
                             modifier = Modifier.fillMaxWidth().testTag("stego_secret_input"),
@@ -219,12 +219,6 @@ fun StegoCarrierDialog(
                                 focusedTextColor = Color.White,
                                 unfocusedTextColor = Color.White
                             )
-                        )
-
-                        Text(
-                            text = "⚠️ ВАЖНО: пересылай получившийся PNG только как «Файл / Документ» без сжатия — мессенджеры при фото-сжатии затирают LSB-пиксели.",
-                            color = StegoAmber,
-                            fontSize = 10.sp
                         )
 
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -258,6 +252,7 @@ fun StegoCarrierDialog(
                                             isError = true
                                             statusText = e.message ?: "Ошибка стего-упаковки"
                                         } finally {
+                                            passChars.fill('\u0000')
                                             isBusy = false
                                         }
                                     }
@@ -265,11 +260,11 @@ fun StegoCarrierDialog(
                                 enabled = !isBusy && secretNote.isNotEmpty() && passphrase.isNotEmpty(),
                                 colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF008F39)),
                                 shape = RoundedCornerShape(10.dp),
-                                modifier = Modifier.weight(1f).height(48.dp).testTag("stego_save_vault_btn")
+                                modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp).testTag("stego_save_vault_btn")
                             ) {
                                 Icon(Icons.Default.EnhancedEncryption, contentDescription = null, modifier = Modifier.size(16.dp), tint = Color.White)
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text("В СЕЙФ (.GCF)", color = Color.White, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 10.sp)
+                                Text("В СЕЙФ", color = Color.White, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 10.sp)
                             }
 
                             Button(
@@ -305,6 +300,7 @@ fun StegoCarrierDialog(
                                             isError = true
                                             statusText = e.message ?: "Ошибка"
                                         } finally {
+                                            passChars.fill('\u0000')
                                             isBusy = false
                                         }
                                     }
@@ -312,9 +308,9 @@ fun StegoCarrierDialog(
                                 enabled = !isBusy && secretNote.isNotEmpty() && passphrase.isNotEmpty(),
                                 colors = ButtonDefaults.buttonColors(containerColor = StegoCyan),
                                 shape = RoundedCornerShape(10.dp),
-                                modifier = Modifier.weight(1f).height(48.dp).testTag("stego_share_png_btn")
+                                modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp).testTag("stego_share_png_btn")
                             ) {
-                                Text("ОТПРАВИТЬ PNG", color = Color.Black, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 10.sp)
+                                Text("В PNG", color = Color.Black, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 10.sp)
                             }
                         }
                     } else {
@@ -325,10 +321,10 @@ fun StegoCarrierDialog(
                                 )
                             },
                             shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier.fillMaxWidth().height(44.dp).testTag("stego_pick_external_btn")
+                            modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp).testTag("stego_pick_external_btn")
                         ) {
                             Text(
-                                text = externalPickedName ?: "📁 ВЫБРАТЬ ВНЕШНИЙ PNG (ГАЛЕРЕЯ)",
+                                text = externalPickedName ?: "📁 ВЫБРАТЬ PNG",
                                 color = StegoCyan,
                                 fontFamily = FontFamily.Monospace,
                                 fontSize = 10.sp
@@ -359,6 +355,7 @@ fun StegoCarrierDialog(
                                         isError = true
                                         statusText = e.message ?: "Контейнер не найден или неверный пароль"
                                     } finally {
+                                        passChars.fill('\u0000')
                                         isBusy = false
                                     }
                                 }
@@ -366,11 +363,11 @@ fun StegoCarrierDialog(
                             enabled = !isBusy && passphrase.isNotEmpty(),
                             colors = ButtonDefaults.buttonColors(containerColor = StegoCyan),
                             shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier.fillMaxWidth().height(48.dp).testTag("stego_extract_btn")
+                            modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp).testTag("stego_extract_btn")
                         ) {
                             Icon(Icons.Default.LockOpen, contentDescription = null, modifier = Modifier.size(16.dp), tint = Color.Black)
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("ИЗВЛЕЧЬ И РАСШИФРОВАТЬ", color = Color.Black, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                            Text("ИЗВЛЕЧЬ", color = Color.Black, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 11.sp)
                         }
 
                         extractedText?.let { secret ->
@@ -389,9 +386,10 @@ fun StegoCarrierDialog(
                                     onClick = {
                                         SecureClipboard.copySensitive(context, "Zver Stego Secret", secret)
                                         statusText = "Скопировано в буфер (очистка 45с)"
-                                    }
+                                    },
+                                    modifier = Modifier.defaultMinSize(minHeight = 48.dp)
                                 ) {
-                                    Text("КОПИРОВАТЬ", color = StegoCyan, fontFamily = FontFamily.Monospace, fontSize = 10.sp)
+                                    Text("КОПИЯ", color = StegoCyan, fontFamily = FontFamily.Monospace, fontSize = 10.sp)
                                 }
                             }
                         }

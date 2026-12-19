@@ -336,7 +336,12 @@ internal fun CameraToolsBottomSheet(
                 )
 
                 HorizontalDivider(color = ZverColors.Border, thickness = 1.dp)
-                SheetSectionHeader("Анализ и спецрежимы")
+                SheetSectionHeader(
+                    title = "Анализ и спецрежимы",
+                    helpTitle = "Офлайн-анализ и диагностика",
+                    helpBody = "«Маска и пиксели» — редактор скрытия лиц и номеров на фото/видео. «Плата PCB» — поиск прогаров, мостиков и SMD-кодов. «Акуст-сторож» — ловушка громких импульсов. «Анти-оптика» — сканер бликов.",
+                    helpTestTag = "tools_sheet_analysis_help_btn"
+                )
                 SheetTileRow(
                     items = listOf(
                         SheetTileSpec(
@@ -395,7 +400,12 @@ internal fun CameraToolsBottomSheet(
                 )
 
                 HorizontalDivider(color = ZverColors.Border, thickness = 1.dp)
-                SheetSectionHeader("Скрытность и защита")
+                SheetSectionHeader(
+                    title = "Скрытность и защита",
+                    helpTitle = "Стелс-режимы и шредер",
+                    helpBody = "«Стелс-экран» маскирует дисплей под выключенный/часы. «Маска иконки» меняет ярлык лаунчера на Калькулятор/Утилиты. «Щит AI» — быстрая триаж-оценка Дозора.",
+                    helpTestTag = "tools_sheet_stealth_help_btn"
+                )
                 SheetTileRow(
                     items = listOf(
                         SheetTileSpec(
@@ -451,7 +461,7 @@ internal fun CameraToolsBottomSheet(
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = "Шредер сейфа (экстренная очистка)",
+                            text = "Шредер сейфа",
                             color = ZverColors.Crimson,
                             fontFamily = FontFamily.SansSerif,
                             fontWeight = FontWeight.Bold,
@@ -474,15 +484,34 @@ private data class SheetTileSpec(
 )
 
 @Composable
-private fun SheetSectionHeader(title: String) {
-    Text(
-        text = title,
-        color = ZverColors.TextMuted,
-        fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 11.sp,
-        modifier = Modifier.padding(start = 2.dp)
-    )
+private fun SheetSectionHeader(
+    title: String,
+    helpTitle: String? = null,
+    helpBody: String? = null,
+    helpTestTag: String? = null
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(start = 2.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = title,
+            color = ZverColors.TextMuted,
+            fontFamily = FontFamily.SansSerif,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 11.sp,
+            modifier = Modifier.weight(1f)
+        )
+        if (!helpBody.isNullOrBlank()) {
+            CompactInfoHelpButton(
+                title = helpTitle ?: title,
+                body = helpBody,
+                accent = ZverColors.Cyan,
+                testTag = helpTestTag
+            )
+        }
+    }
 }
 
 @Composable
