@@ -224,10 +224,14 @@ fun GhostSettingsDialog(
                 HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp), color = CyberBorder, thickness = 1.dp)
 
                 // Tab Content
+                val tabScrollState = rememberScrollState()
+                LaunchedEffect(selectedTab) {
+                    tabScrollState.scrollTo(0)
+                }
                 Column(
                     modifier = Modifier
                         .weight(1f)
-                        .verticalScroll(rememberScrollState())
+                        .verticalScroll(tabScrollState)
                 ) {
                     when (selectedTab) {
                         SettingsTab.SECURITY_CODECS -> {

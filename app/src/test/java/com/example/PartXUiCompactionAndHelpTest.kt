@@ -168,6 +168,7 @@ class PartXUiCompactionAndHelpTest {
         composeTestRule.onNodeWithText(SettingsTab.MODES_GUIDE.titleRu).performClick()
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("settings_modes_help_btn")
+            .assertIsDisplayed()
             .assertWidthIsAtLeast(48.dp)
             .assertHeightIsAtLeast(48.dp)
             .performClick()
@@ -202,13 +203,13 @@ class PartXUiCompactionAndHelpTest {
             .assertIsDisplayed()
             .assertHeightIsAtLeast(48.dp)
 
-        // Change Band 1 from Brown to Red ("Красный") via compact dropdown
+        // Change Band 1 from Brown to Yellow ("Жёлтый", unique label) via compact dropdown
         composeTestRule.onNodeWithTag("pcb_band1_btn").performClick()
         composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithText("Красный").performClick()
+        composeTestRule.onNodeWithText("Жёлтый").performClick()
         composeTestRule.waitForIdle()
 
-        composeTestRule.onNodeWithText("ИТОГ:", substring = true).assertIsDisplayed()
+        composeTestRule.onNodeWithText("ИТОГ: 4", substring = true).assertIsDisplayed()
     }
 
     @Test
@@ -362,7 +363,7 @@ class PartXUiCompactionAndHelpTest {
             .assertHeightIsAtLeast(48.dp)
             .performClick()
         composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithText("Мультиключевой пул GEM").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Мультиключевой пул Gemini").assertIsDisplayed()
     }
 
     @Test
